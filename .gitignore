@@ -1,0 +1,16 @@
+# Private: never upload these
+config/*
+!config/__init__.py
+!config/*.example.json
+memory/*
+!memory/*.py
+sounds/intro*.wav
+*.log
+*.pid
+last_messages.txt
+
+# Made on each PC
+.venv/
+__pycache__/
+*.pyc
+backup_*/

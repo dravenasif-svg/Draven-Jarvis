@@ -1,0 +1,5 @@
+{
+    "gemini_api_key": "YOUR-GEMINI-KEY",
+    "openrouter_api_key": "YOUR-OPENROUTER-KEY",
+    "os_system": "windows"
+}
