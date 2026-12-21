@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 DADDY = "JarvisDaddyIsHome"
 WAKE, AWAKE, LISTENER = "JarvisWakeUp", "JarvisAwake", "JarvisWakeWordListener"
+SHOW = "JarvisShowHud"  # set by a second start of Jarvis: open the full screen
 
 _k = ctypes.WinDLL("kernel32", use_last_error=True)
 for _f in ("CreateEventW", "OpenEventW", "CreateMutexW", "OpenMutexW"):
@@ -59,6 +60,13 @@ def close(handle) -> None:
     _k.CloseHandle(handle)
 
 
+def show_event():
+    """Held by the open Jarvis; it goes off when he is started a second time."""
+    h = _k.CreateEventW(None, False, False, SHOW)
+    _held.append(h)
+    return h
+
+
 def mark_awake():
     _held.append(_k.CreateMutexW(None, False, AWAKE))
 
@@ -71,6 +79,12 @@ def mark_closed():
 
 def show_open() -> bool:
     """Bring an open Jarvis to the front. False if none is open."""
+    h = _k.OpenEventW(0x0002, False, SHOW)
+    if h:  # he may be the orb, or minimized
+        ctypes.WinDLL("user32").AllowSetForegroundWindow(-1)
+        _k.SetEvent(h)
+        _k.CloseHandle(h)
+        return True
     u = ctypes.WinDLL("user32")
     u.FindWindowExW.restype = ctypes.c_void_p
     h = None
@@ -81,6 +95,13 @@ def show_open() -> bool:
             u.SetForegroundWindow(ctypes.c_void_p(h))
             return True
     return False
+
+
+def give_back_memory():
+    """While waiting: let Windows use the memory that this program does not touch. What is needed comes back by itself."""
+    import gc
+    gc.collect()
+    _k.K32EmptyWorkingSet(ctypes.c_void_p(-1))
 
 
 def announce():
@@ -99,10 +120,17 @@ def wait_until_woken(event, idle) -> None:
     """Block until woken. Leaves the program if the listener is gone or Jarvis's files changed
     (the listener then starts a fresh copy). `idle` keeps the hidden window answering Windows."""
     version, checked = _version(), time.time()
-    while _k.WaitForSingleObject(event, 60) != 0:
+    began, given = checked, False
+    u = ctypes.WinDLL("user32")
+    handle = (ctypes.c_void_p * 1)(event)
+    # Sleeps until the event, a message for the window (a timer of the sleeping orb, a click) or 5 seconds.
+    while u.MsgWaitForMultipleObjects(1, handle, False, 5000, 0x04FF) != 0:
         idle()
-        if time.time() - checked > 3:
+        if time.time() - checked > 4:
             checked = time.time()
+            if not given and checked - began > 12:  # everything is loaded
+                given = True
+                give_back_memory()
             if not _exists(_k.OpenMutexW, LISTENER) or _version() != version:
                 raise SystemExit
     _k.SetPriorityClass(ctypes.c_void_p(-1), 0x20)  # it may have been loaded at low priority

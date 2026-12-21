@@ -3,6 +3,7 @@
 Stop it at any time by pushing the mouse into a corner of the screen.
 Screenshots go to Gemini with the user's own key.
 """
+from lazy import Lazy
 import ctypes
 import io
 import json
@@ -12,7 +13,7 @@ from pathlib import Path
 from urllib.parse import quote_plus, urlparse
 
 import psutil
-import pyautogui
+pyautogui = Lazy("pyautogui")
 import pyperclip
 
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "api_keys.json"

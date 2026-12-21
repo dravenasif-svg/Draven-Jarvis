@@ -7,10 +7,14 @@ from pathlib import Path
 import numpy as np
 from PyQt6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
-    QColor, QConicalGradient, QFont, QFontDatabase, QFontMetricsF, QKeySequence, QLinearGradient, QPainter,
+    QConicalGradient, QFont, QFontDatabase, QFontMetricsF, QKeySequence, QLinearGradient, QPainter,
     QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient, QShortcut,
 )
 from PyQt6.QtWidgets import QApplication, QWidget
+
+import theme
+from theme import QColor
+from ui_kit import while_seen
 
 ROOT = Path(__file__).resolve().parent
 CYAN, ICE, GREEN, DIM, FAINT, WHITE = "#5ee8ff", "#b5f4ff", "#45c991", "#5d8089", "#3f626b", "#d8f3f8"
@@ -35,13 +39,15 @@ class _Files:
 
 class HudWindow(QWidget):
     """Version 2. Version 3 (ui_core.py) builds on the same window."""
-    HOT = ("close", "v1", "v3", "camera")  # lights up under the mouse
+    TOOLS = (("orb_mode", "ORB"), ("graph", "MIND"), ("settings", "SET"), ("identity", "ID"))  # left of the camera button
+    HOT = ("close", "v1", "v3", "camera", "orb_mode", "graph", "settings", "identity")  # lights up under the mouse
     HAND = HOT + ("orb",)
     FAMILY = "Space Mono"
     _log_sig = pyqtSignal(str)
     _state_sig = pyqtSignal(str)
     screen_wanted = pyqtSignal(str)
     camera_wanted = pyqtSignal()
+    tool_wanted = pyqtSignal(str)  # orb, graph, settings, identity
     camera_on = False
 
     def __init__(self, feed, metrics, tools=0):
@@ -81,10 +87,13 @@ class HudWindow(QWidget):
         self._state_sig.connect(self._apply_state)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
-        self._timer.start(40)
+        while_seen(self, self._timer, 40)
         QShortcut(QKeySequence("F4"), self).activated.connect(self._toggle_mute)
         QShortcut(QKeySequence("F11"), self).activated.connect(self._toggle_size)
         self.setGeometry(QApplication.primaryScreen().availableGeometry())
+
+    def closeEvent(self, e):
+        QApplication.quit()
 
     # --- window -------------------------------------------------------------------------------------
     @property
@@ -118,7 +127,7 @@ class HudWindow(QWidget):
         self._sheet = self._sweep = self._back = None
 
     def _key(self):
-        return self.feed.version, self.linked, self._muted, self.mic_silent, self._hot, self.camera_on
+        return theme.current(), self.feed.version, self.linked, self._muted, self.mic_silent, self._hot, self.camera_on
 
     def _px(self, x, y, w, h):
         k = self.k
@@ -179,6 +188,8 @@ class HudWindow(QWidget):
             return "v1" if x < 1763 else "v2" if x < 1800 else "v3"
         if 1601 <= x <= 1701 and 29 <= y <= 77:
             return "camera"
+        if 1341 <= x <= 1589 and 29 <= y <= 77:
+            return self.TOOLS[min(3, int((x - 1341) // 62))][0]
         if 1864 <= x <= 1961 and 30 <= y <= 76:
             return "close"
         if math.hypot(x - 1000, y - self.cy) < 250 or (800 < x < 1200 and y > self.H - 125):
@@ -196,6 +207,8 @@ class HudWindow(QWidget):
             self.screen_wanted.emit(at)
         elif at == "camera":
             self.camera_wanted.emit()
+        elif at in ("orb_mode", "graph", "settings", "identity"):
+            self.tool_wanted.emit(at)
         elif at in ("orb", "voice"):
             if self.linked:
                 self._toggle_mute()
@@ -392,9 +405,12 @@ class HudWindow(QWidget):
         p.setBrush(QColor(CYAN))
         p.drawPolygon(QPolygonF([QPointF(65 + 26 * math.sin(a), 56 - 26 * math.cos(a))
                                  for a in (i * math.pi / 3 for i in range(6))]))
-        self.text(p, 65, 60, "J", 11, "#a9f4ff", align="c")
-        self.text(p, 108, 52, "JARVIS", 24, "#dcfbff", True, 5.2)
+        self.text(p, 65, 60, theme.me()["name"][0], 11, "#a9f4ff", align="c")
+        self.text(p, 108, 52, theme.me()["name"], 24, "#dcfbff", True, 5.2)
         self.text(p, 108, 72, "MARK XXXIX · LIVE OPERATIONS", 11, DIM, gap=1.65)
+        self.frame(p, 1341, 29, 248, 48, 12, False)
+        for i, (name, word) in enumerate(self.TOOLS):
+            self.text(p, 1372 + i * 62, 59, word, 14, ICE if self._hot == name else "#4a6a73", gap=1.5, align="c")
         self.frame(p, 1601, 29, 100, 48, 12, False)
         if self.camera_on:
             p.fillRect(QRectF(1610, 40, 82, 27), QColor(CYAN))
@@ -615,6 +631,7 @@ class HudWindow(QWidget):
     def _status(self, p):
         H = self.H
         label, dot, hint = self.STATES.get(self.state, ("VOICE LINK OFFLINE", "#a9a9c9", "CONNECTING TO JARVIS"))
+        label, hint = (s.replace("JARVIS", theme.me()["name"]) for s in (label, hint))
         if self.state == "THINKING" and not self.linked:
             label = "CONNECTING"
         p.setPen(Qt.PenStyle.NoPen)
@@ -629,7 +646,7 @@ class HudWindow(QWidget):
         age, stay = time.time() - self.caption_at, 5 + len(self.caption) * 0.06
         if not self.caption or age >= stay:
             return
-        who = f"{self.caption_who}: " if self.caption_who in ("YOU", "JARVIS", "CLAUDE", "FILE") else ""
+        who = f"{theme.me()['name'] if self.caption_who == 'JARVIS' else self.caption_who}: " if self.caption_who in ("YOU", "JARVIS", "CLAUDE", "FILE") else ""
         rows = [""]
         for word in (who + self.caption).split():
             if len(rows[-1]) + len(word) > 92:

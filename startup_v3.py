@@ -12,6 +12,7 @@ from PyQt6.QtCore import QLineF, QPointF, QRectF, Qt
 from PyQt6.QtGui import QImage, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF, QTransform
 
 import startup
+import theme
 from startup import Intro, Plus, blob, col, part, picture, soft, turn
 
 CYAN, ICE, BLUE, PURPLE, GOLD = "#12dcf0", "#d9fbff", "#1e62c8", "#a77bf5", "#e8c23a"
@@ -31,7 +32,6 @@ PIECES = {
     "cmd": (BEATS[6], (700, 688), (320, 688, 760, 134), "t"),
 }
 EDGES = BEATS[6] + HALF          # header and footer
-NAME = "J.A.R.V.I.S."
 
 
 def haze(colour, n=256):
@@ -396,10 +396,11 @@ class CoreIntro(Intro):
             return
         f, m = self.font_(38 * k, name="Bahnschrift Light")
         gap = 38 * k * (0.34 + 0.30 * go)
-        wide = [m.horizontalAdvance(c) for c in NAME]
-        at, half = x - (sum(wide) + gap * (len(NAME) - 1)) / 2, (len(NAME) - 1) / 2
+        name = "J.A.R.V.I.S." if theme.current() == "jarvis" else theme.me()["dotted"]
+        wide = [m.horizontalAdvance(c) for c in name]
+        at, half = x - (sum(wide) + gap * (len(name) - 1)) / 2, (len(name) - 1) / 2
         p.setFont(f)
-        for i, (c, w) in enumerate(zip(NAME, wide)):
+        for i, (c, w) in enumerate(zip(name, wide)):
             on = float(soft((t - IGNITE + 0.1 - abs(i - half) * 0.045) / 0.5))
             if on > 0:
                 slide = (i - half) * 10 * k * (on - 1)

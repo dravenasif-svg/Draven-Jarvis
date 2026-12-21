@@ -1,4 +1,5 @@
 #youtube_video.py
+from lazy import Lazy
 import json
 import re
 import sys
@@ -9,7 +10,7 @@ from pathlib import Path
 from datetime import datetime
 from urllib.parse import quote_plus
 
-import pyautogui
+pyautogui = Lazy("pyautogui")
 import numpy as np
 
 try:

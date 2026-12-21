@@ -3,8 +3,9 @@
 # Uses visual element detection (pyautogui + screen search) instead of
 # hardcoded tab/click sequences — works on any screen resolution.
 
+from lazy import Lazy
 import time
-import pyautogui
+pyautogui = Lazy("pyautogui")
 from pathlib import Path
 
 pyautogui.FAILSAFE = True

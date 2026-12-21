@@ -1,10 +1,12 @@
-"""Offline "Wake up Jarvis" listener: opens Jarvis when it hears the phrase.
+"""Offline "Wake up Jarvis" listener for both identities: opens him when it hears the phrase, "Wake up Vengeance" opens Vengeance.
 
 Audio is checked in memory on this PC only; it is never saved or sent anywhere.
 While Jarvis is open the listener lets go of the microphone.
+A cheap check (engine.Ear) runs all the time; the speech recognizer only works while there is sound above the room noise.
 
   wake_jarvis.py            run the listener
   wake_jarvis.py --stop     stop a running listener
+  wake_jarvis.py --calibrate   measure the room, the voice and two claps; one line of JSON for each step
   wake_jarvis.py --wav F..  print the detection score of WAV files (16 kHz mono)
 """
 import ctypes
@@ -19,23 +21,37 @@ import wave
 from datetime import datetime
 from pathlib import Path
 
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")  # otherwise numpy sets 350 MB aside, one buffer for each core
 import numpy as np
 import psutil
 import vosk
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+import appstate  # noqa: E402
+import engine  # noqa: E402
 import standby  # noqa: E402
 
 JARVIS = HERE.parent / "main.py"
 PYTHON = Path(sys.base_prefix) / "python.exe"  # the Python that this listener's .venv was made with
 LOG, PID = HERE / "wake.log", HERE / "wake.pid"
-THRESHOLD = 0.4  # raise towards 1.0 if it triggers by mistake, lower if it misses you
 # Two word lists are checked side by side; either one hearing the phrase is enough.
-GRAMMARS = [["wake up jarvis", "[unk]"],
-            ["wake up jarvis", "wake up", "hey jarvis", "jarvis", "travis", "[unk]"]]
-NAMES = {"jarvis", "travis"}  # "Wake up Jarvis" is sometimes heard as "wake up travis"
+GRAMMARS = [["wake up jarvis", "wake up vengeance", "[unk]"],
+            ["wake up jarvis", "wake up vengeance", "wake up", "hey jarvis", "jarvis", "travis", "vengeance", "daddy's home", "[unk]"]]
+NAMES = {"jarvis": "jarvis", "travis": "jarvis", "vengeance": "vengeance"}  # "Jarvis" is sometimes heard as "travis"
 RATE, FRAME = 16000, 1280  # 80 ms
+BEFORE = 6   # pieces kept from before the sound began, so the first word is whole
+HOLD = 3     # pieces of 80 ms for which the phrase has to stay recognized
+HELP = 6.0   # seconds in which two claps or "daddy's home" help a half-heard phrase
+
+
+def threshold():
+    """0.4 at the usual sensitivity of 0.6; higher sensitivity opens more easily."""
+    return 0.7 - 0.5 * min(1.0, max(0.0, float(appstate.get("wake_sensitivity"))))
+
+
+def clap_sharpness():
+    return 24.0 * 0.25 ** min(1.0, max(0.0, float(appstate.get("clap_sensitivity"))))
 
 
 def log(text):
@@ -51,45 +67,89 @@ def load_model():
 
 
 class Detector:
-    """Feed it 16 kHz audio pieces; returns the score when the phrase is heard, else 0."""
+    """Feed it 16 kHz pieces of one microphone. Returns (score, who) when the phrase was heard, else None."""
 
-    def __init__(self, model):
+    def __init__(self, model, floor=None):
         self.recs = [vosk.KaldiRecognizer(model, RATE, json.dumps(g)) for g in GRAMMARS]
         self.level = 3000.0
-        self.near = ""  # last words that almost matched, for the log
+        self.ear = engine.Ear(float(appstate.get("wake_floor") or 0) if floor is None else floor)
+        self.before, self.open = [], False
+        self.near = ""           # last words that almost matched, for the log
+        self.weak = (0.0, "")    # when the phrase was half heard, and for whom
+        self.helped = 0.0        # when two claps or "daddy's home" came
+        self.why, self.held = "", 0
+        self.need, self.sharp, self.claps = threshold(), clap_sharpness(), appstate.get("claps")
         for r in self.recs:
             r.SetWords(True)
             r.SetPartialWords(True)  # react while the phrase is spoken, without waiting for silence
 
     @staticmethod
     def score(words):
-        """Lowest word confidence of "wake up jarvis" said in one go, 0 if it is not there."""
-        best = 0.0
+        """(lowest word confidence, who) of the phrase said in one go."""
+        best = (0.0, "")
         for a, b, c in zip(words, words[1:], words[2:]):
             if (a["word"], b["word"]) == ("wake", "up") and c["word"] in NAMES and c["start"] - b["end"] < 1.0:
-                best = max(best, min(a["conf"], b["conf"], c["conf"]))
+                best = max(best, (min(a["conf"], b["conf"], c["conf"]), NAMES[c["word"]]))
         return best
 
-    def feed(self, data):
+    def feed(self, data, now=None):
+        now = time.time() if now is None else now
+        listening, pairs, _, _ = self.ear.feed(data, 2.2, self.sharp)
+        found = None
+        if pairs and self.claps != "off":
+            self.helped, self.why = now, "two claps"
+            if self.claps == "alone":
+                found = (1.0, "")
+        if listening:
+            if not self.open:
+                self.open = True
+                for old in self.before:
+                    found = self._hear(old, now) or found
+            found = self._hear(data, now) or found
+        elif self.open:  # it is quiet again: finish the sentence and start fresh
+            self.open = False
+            found = self._hear(bytes(FRAME * 2), now, last=True) or found
+        self.before = (self.before + [data])[-BEFORE:]
+        if not found and self.weak[0] and self.helped and abs(self.weak[0] - self.helped) < HELP and now - max(self.weak[0], self.helped) < 1:
+            found = (self.need, self.weak[1])
+            self.why = f"half heard, with {self.why}"
+        if found:
+            self.weak, self.helped = (0.0, ""), 0.0
+            for r in self.recs:
+                r.Reset()
+        return found
+
+    def _hear(self, data, now, last=False):
         x = np.frombuffer(data, np.int16).astype(np.float32)
         # Bring a quiet voice up to a normal level.
         self.level = max(float(np.abs(x).max()), self.level * 0.985, 60.0)
         data = np.clip(x * min(8000 / self.level, 40.0), -32767, 32767).astype(np.int16).tobytes()
-        best = 0.0
+        best, sure = (0.0, ""), last
         for r in self.recs:
-            if r.AcceptWaveform(data):
-                words = json.loads(r.Result()).get("result", [])
+            if r.AcceptWaveform(data) or last:
+                sure = True
+                words = json.loads(r.FinalResult() if last else r.Result()).get("result", [])
                 text = " ".join(w["word"] for w in words if w["word"] != "[unk]")
-                if "jarvis" in text or "travis" in text:
+                name = next((NAMES[n] for n in NAMES if n in text.split()), "")
+                if name:
                     self.near = text
+                    # Half heard: the name alone does not count, it comes up in talk about Jarvis.
+                    if "wake" in text or "up" in text.split() or "hey" in text or "home" in text:
+                        self.weak = (now, name)
+                if "daddy's home" in text:
+                    self.helped, self.why = now, "'daddy's home'"
             else:
                 words = json.loads(r.PartialResult()).get("partial_result", [])
             best = max(best, self.score(words))
-        if best >= THRESHOLD:
-            for r in self.recs:
-                r.Reset()
+        # In the middle of a sentence the first guess is often wrong; the same guess in three pieces is not.
+        self.held = self.held + 1 if best[0] >= self.need else 0
+        if best[0] >= self.need and (sure or self.held >= HOLD):
+            self.held = 0
+            self.why = f"{best[0]:.2f}"
             return best
-        return 0.0
+        if best[0]:
+            self.weak = (now, best[1])
+        return None
 
 
 def default_mic():
@@ -104,20 +164,7 @@ def default_mic():
 
 def jarvis_running():
     """Is Jarvis open? A hidden copy waiting to be woken does not count."""
-    if standby.awake():
-        return True
-    for p in psutil.process_iter(["name"]):
-        try:
-            if (p.info["name"] or "").lower() not in ("python.exe", "pythonw.exe"):
-                continue
-            if "--standby" in p.cmdline():
-                continue
-            for arg in p.cmdline()[1:]:
-                if Path(arg).name.lower() == "main.py" and (Path(p.cwd()) / arg).resolve() == JARVIS:
-                    return True
-        except (psutil.Error, OSError):
-            continue
-    return False
+    return standby.awake()
 
 
 def song_on():
@@ -191,9 +238,9 @@ def hear_daddy(model, pieces, using, recent):
 DEAD = 3  # a muted mic gives a level of 0 or 1; even a silent room gives more
 
 
-def built_in_mic(sd):
+def built_in_mic(sd, chosen):
     """The laptop's own mic, or None. Bluetooth headsets are left alone: using their mic ruins their sound."""
-    default = sd.query_devices(kind="input")["name"]
+    default = sd.query_devices(chosen, kind="input")["name"]
     for i, d in enumerate(sd.query_devices()):
         if (d["max_input_channels"] and "Array" in d["name"] and d["name"] != default
                 and sd.query_hostapis(d["hostapi"])["name"] == "MME"):
@@ -201,64 +248,159 @@ def built_in_mic(sd):
     return None
 
 
-def listen(model):
-    """Return the score once the phrase is heard, or 0 when the mics should be reopened.
+def settings():
+    return [appstate.get(k) for k in ("mic", "wake_sensitivity", "claps", "clap_sensitivity", "wake_floor")]
 
-    Listens to the default mic, and to the laptop's own mic while the default one is muted."""
-    import sounddevice as sd
-    # Look for microphones again, so the current default one is used.
+
+def microphones(sd):
+    """The chosen or default mic, and the laptop's own one: a headset mic often goes silent between words."""
     sd._terminate()
-    sd._initialize()
-    pieces = queue.Queue()
+    sd._initialize()  # look for microphones again
+    pieces = queue.Queue(maxsize=200)
+
+    def heard(label):
+        def callback(d, *_):
+            try:
+                pieces.put_nowait((label, bytes(d)))
+            except queue.Full:
+                pass
+        return callback
 
     def opened(device, label):
         return sd.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=FRAME, device=device,
-                                 latency="high", callback=lambda d, *_: pieces.put((label, bytes(d))))
-
-    mic_id, streams = default_mic(), [opened(None, "default")]
-    spare = built_in_mic(sd)
+                                 latency="high", callback=heard(label))
+    chosen = appstate.find_mic(sd)
+    streams = {}
+    try:
+        streams["main mic"] = opened(chosen, "main mic")
+    except sd.PortAudioError:
+        chosen = None
+        streams["main mic"] = opened(None, "main mic")
+    spare = built_in_mic(sd, chosen)
     if spare is not None:
         try:
-            streams.append(opened(spare, "spare"))
+            streams["laptop mic"] = opened(spare, "laptop mic")
         except sd.PortAudioError:
             pass
-    dets = {"default": Detector(model), "spare": Detector(model)}
-    checked = alive = time.time()
-    using, recent = "default", []
+    return streams, pieces
+
+
+def listen(model):
+    """Return True once the phrase is heard, False when the mics should be reopened."""
+    import sounddevice as sd
+    mic_id, now_set = default_mic(), settings()
+    streams, pieces = microphones(sd)
+    dets = {label: Detector(model) for label in streams}
+    checked, recent = time.time(), {label: [] for label in streams}
+    last = dict.fromkeys(streams, checked)
+    given = checked - 105
     try:
-        for s in streams:
+        for s in streams.values():
             s.start()
         while True:
             label, data = pieces.get(timeout=5)  # no sound data at all: queue.Empty, and main() reopens
-            now = time.time()
-            if label == "default" and np.abs(np.frombuffer(data, np.int16).astype(int)).max() > DEAD:
-                alive = now
-            use = "spare" if len(streams) > 1 and now - alive > 1.5 else "default"
-            if use != using:
-                using = use
-                log("main mic is muted or silent, using the laptop mic" if use == "spare" else "main mic is back")
-            if label == using:
-                score = dets[label].feed(data)
-                recent = (recent + [data])[-3:]
-                if score:
-                    log(f"heard 'Wake up Jarvis' ({score:.2f}), opening Jarvis")
-                    opening = threading.Thread(target=open_jarvis)
-                    opening.start()
-                    if hear_daddy(model, pieces, using, recent):
-                        log("heard 'daddy's home'")
-                    opening.join()
-                    return score
-                if dets[label].near:
-                    log(f"almost: heard '{dets[label].near}'")
-                    dets[label].near = ""
-            # Reopen only when the default mic changed: nothing is heard during the moment that takes.
+            now = last[label] = time.time()
+            det = dets[label]
+            found = det.feed(data, now)
+            recent[label] = (recent[label] + [data])[-3:]
+            if found and not jarvis_running():
+                who = f" for {found[1].capitalize()}" if found[1] else ""
+                log(f"heard the wake phrase{who} ({det.why}) on the {label}, opening")
+                if found[1] and ("vengeance" == found[1]) != (appstate.get("identity") == "vengeance"):
+                    # "Wake up Jarvis" opens whoever was used last; only the other name changes that.
+                    if found[1] == "vengeance":
+                        appstate.put(identity="vengeance")
+                opening = threading.Thread(target=open_jarvis)
+                opening.start()
+                if "daddy" in det.why:
+                    global _home
+                    _home = standby.say_daddy_is_home()
+                elif hear_daddy(model, pieces, label, recent[label]):
+                    log("heard 'daddy's home'")
+                opening.join()
+                return True
+            if now - given > 120 and now - det.weak[0] > HELP:  # most of the speech model is hardly ever touched
+                given = now
+                standby.give_back_memory()
+            if det.near:
+                log(f"almost: heard '{det.near}' on the {label}")
+                det.near = ""
             if now - checked > 2:
                 checked = now
-                if default_mic() != mic_id or jarvis_running():
-                    return 0
+                if default_mic() != mic_id or settings() != now_set or jarvis_running():
+                    return False
+                if any(now - t > 5 for t in last.values()):
+                    log("a microphone stopped sending, opening it again")
+                    return False
                 keep_copy_ready()
     finally:
-        for s in streams:
+        for s in streams.values():
+            s.close()
+
+
+def calibrate():
+    """Three short steps. Prints what to do and what was measured, and keeps the result."""
+    import sounddevice as sd
+    say = lambda **d: print(json.dumps(d), flush=True)
+    model = load_model()
+    streams, pieces = microphones(sd)
+    for s in streams.values():
+        s.start()
+    try:
+        def gather(seconds):
+            while not pieces.empty():
+                pieces.get_nowait()
+            end = time.time() + seconds
+            while time.time() < end:
+                try:
+                    yield pieces.get(timeout=1)
+                except queue.Empty:
+                    pass
+        say(step="quiet", text="Stay quiet for three seconds.")
+        levels = {k: [] for k in streams}
+        for label, d in gather(3.5):
+            levels[label].append(float(np.sqrt((np.frombuffer(d, np.int16).astype(np.float32) ** 2).mean())))
+        floor = min(300.0, max((float(np.median(v)) for v in levels.values() if v), default=0.0))
+        if not any(levels.values()):
+            say(step="end", ok=False, text="No microphone sends any sound.")
+            return
+        say(step="phrase", text="Say: Wake up Jarvis. Three times, with a short pause.", noise=round(floor, 1))
+        dets = {k: Detector(model, floor) for k in streams}
+        for d in dets.values():
+            d.need = 0.15
+            d.claps = "off"
+        scores, at = [], 0.0
+        for label, d in gather(14):
+            f = dets[label].feed(d)
+            if f:
+                if time.time() - at > 1.2:
+                    scores.append(f[0])
+                    at = time.time()
+                    say(step="heard", n=len(scores), score=round(f[0], 2))
+                elif scores:
+                    scores[-1] = max(scores[-1], f[0])
+            if len(scores) >= 3 and time.time() - at > 1:
+                break
+        say(step="claps", text="Now clap twice, like: clap, clap.")
+        claps = 0.0
+        ears = {(k, s): engine.Ear(floor) for k in streams for s in (0.2, 0.5, 0.8)}
+        for label, d in gather(8):
+            hit = [s for s in (0.2, 0.5, 0.8) if ears[(label, s)].feed(d, 2.2, 24.0 * 0.25 ** s)[1]]
+            if hit:
+                claps = hit[0]
+                break
+        new = dict(wake_floor=round(floor, 1))
+        if scores:  # never stricter than usual, never so easy that talk opens him
+            need = min(0.4, max(0.3, min(scores) * 0.8))
+            new["wake_sensitivity"] = round((0.7 - need) / 0.5, 2)
+        if claps:
+            new["clap_sensitivity"] = round(min(0.8, max(0.5, claps + 0.1)), 2)
+        appstate.put(**new)
+        say(step="end", ok=bool(scores), phrase=len(scores), claps=bool(claps),
+            text=f"Heard the phrase {len(scores)} of 3 times, " + ("and the claps. " if claps else "but not the claps. ") +
+                 ("Saved." if scores else "Move closer to the microphone or choose another one, then try again."))
+    finally:
+        for s in streams.values():
             s.close()
 
 
@@ -277,12 +419,13 @@ def stop():
 def main():
     global _home
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateMutexW(None, False, "JarvisWakeWordListener")
+    kernel.CreateMutexW(None, False, standby.LISTENER)
     if ctypes.get_last_error() == 183:  # already running
         return
     PID.write_text(str(os.getpid()))
     model = load_model()
-    log("listener started")
+    log(f"listener started, rust engine: {engine.about()}")
+    wait = 1
     while True:
         try:
             opened = time.time()
@@ -291,27 +434,35 @@ def main():
                 # calling again is quick too.
                 if time.time() - opened > 20:
                     keep_copy_ready(gently=True)
-                time.sleep(0.3)
+                time.sleep(0.5)
             keep_copy_ready()
             if _home:
                 standby.close(_home)
                 _home = None
+            started = time.time()
             listen(model)
+            wait = 1
         except Exception as e:  # e.g. mic unplugged or PC waking from sleep
-            log(f"problem, retrying: {type(e).__name__}: {e}")
-            time.sleep(5)
+            if time.time() - started > 30:
+                wait = 1
+            if wait == 1:  # once, not every time while no mic is there
+                log(f"problem, trying again: {type(e).__name__}: {e}")
+            time.sleep(wait)
+            wait = min(wait * 2, 15)
 
 
 if __name__ == "__main__":
     if "--stop" in sys.argv:
         stop()
+    elif "--calibrate" in sys.argv:
+        calibrate()
     elif "--wav" in sys.argv:
         model = load_model()
         for path in sys.argv[sys.argv.index("--wav") + 1:]:
             det = Detector(model)
             with wave.open(path) as f:
                 pcm = bytes(RATE * 2) + f.readframes(f.getnframes()) + bytes(RATE * 2)
-            best = max(det.feed(pcm[i:i + FRAME * 2]) for i in range(0, len(pcm) - FRAME * 2, FRAME * 2))
-            print(f"{best:.2f}  {'OPENS' if best >= THRESHOLD else '-----'}  {Path(path).stem}")
+            hits = [h for i in range(0, len(pcm) - FRAME * 2, FRAME * 2) if (h := det.feed(pcm[i:i + FRAME * 2], i / 32000 + 1))]
+            print(f"{'OPENS ' + str(hits[0]) if hits else '-----'}  {det.near}  {Path(path).stem}")
     else:
         main()

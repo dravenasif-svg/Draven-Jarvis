@@ -1,7 +1,7 @@
 import json
 import re
 from datetime import datetime
-from threading import Lock
+from threading import Lock, RLock
 from pathlib import Path
 import sys
 
@@ -14,9 +14,12 @@ def get_base_dir() -> Path:
 
 BASE_DIR         = get_base_dir()
 MEMORY_PATH      = BASE_DIR / "memory" / "long_term.json"
+BACKUP_PATH      = BASE_DIR / "memory" / "long_term.bak.json"
 _lock            = Lock()
+_change          = RLock()  # read, change and write as one step
+_cache           = {"at": None, "text": ""}
 MAX_VALUE_LENGTH = 380
-MEMORY_MAX_CHARS = 2200
+MEMORY_MAX_CHARS = 400_000  # nothing is thrown away before this; the prompt has a limit of its own
 
 
 def _empty_memory() -> dict:
@@ -30,23 +33,33 @@ def _empty_memory() -> dict:
     }
 
 
-def load_memory() -> dict:
-    if not MEMORY_PATH.exists():
-        return _empty_memory()
+def _parse(path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
 
+
+def load_memory() -> dict:
     with _lock:
         try:
-            data = json.loads(MEMORY_PATH.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                base = _empty_memory()
-                for key in base:
-                    if key not in data:
-                        data[key] = {}
-                return data
+            st = MEMORY_PATH.stat()
+        except OSError:
             return _empty_memory()
-        except Exception as e:
-            print(f"[Memory] ⚠️ Load error: {e}")
-            return _empty_memory()
+        at = (st.st_mtime_ns, st.st_size)
+        if at != _cache["at"]:
+            data = _parse(MEMORY_PATH)
+            if data is None:
+                # Never go on with an empty memory: the next save would wipe the real one.
+                damaged = MEMORY_PATH.with_name(f"long_term.damaged-{int(st.st_mtime)}.json")
+                if not damaged.exists():
+                    damaged.write_bytes(MEMORY_PATH.read_bytes())
+                print(f"[Memory] ⚠️ memory file damaged, kept as {damaged.name}; using the backup")
+                data = _parse(BACKUP_PATH) or _empty_memory()
+            _cache.update(at=at, text=json.dumps(data, ensure_ascii=False))
+        data = json.loads(_cache["text"])  # a copy of its own for everyone
+    return {**_empty_memory(), **data}
 
 
 def _all_entries(memory: dict) -> list[tuple]:
@@ -83,12 +96,11 @@ def save_memory(memory: dict) -> None:
 
     memory = _trim_to_limit(memory)
 
-    MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    import appstate
     with _lock:
-        MEMORY_PATH.write_text(
-            json.dumps(memory, indent=2, ensure_ascii=False),
-            encoding="utf-8"
-        )
+        appstate.write_json(MEMORY_PATH, memory)
+        if _all_entries(memory):  # an empty memory never replaces the backup
+            appstate.write_json(BACKUP_PATH, memory)
 
 
 def _truncate_value(val: str) -> str:
@@ -119,6 +131,8 @@ def _recursive_update(target: dict, updates: dict) -> bool:
 
             entry    = {"value": new_val, "updated": datetime.now().strftime("%Y-%m-%d")}
             existing = target.get(key, {})
+            if isinstance(existing, dict) and (existing.get("created") or existing.get("updated")):
+                entry["created"] = existing.get("created") or existing["updated"]
             if not isinstance(existing, dict) or existing.get("value") != new_val:
                 target[key] = entry
                 changed = True
@@ -130,10 +144,11 @@ def update_memory(memory_update: dict) -> dict:
     if not isinstance(memory_update, dict) or not memory_update:
         return load_memory()
 
-    memory = load_memory()
-    if _recursive_update(memory, memory_update):
-        save_memory(memory)
-        print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
+    with _change:
+        memory = load_memory()
+        if _recursive_update(memory, memory_update):
+            save_memory(memory)
+            print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
     return memory
 
 
@@ -221,6 +236,10 @@ def extract_memory(user_text: str, jarvis_text: str, api_key: str = "") -> dict:
         return {}
 
 
+def _newest(items: dict) -> list:
+    return sorted(items.items(), key=lambda x: x[1].get("updated", "") if isinstance(x[1], dict) else "", reverse=True)
+
+
 def format_memory_for_prompt(memory: dict | None) -> str:
     if not memory:
         return ""
@@ -246,7 +265,7 @@ def format_memory_for_prompt(memory: dict | None) -> str:
     if prefs:
         lines.append("")
         lines.append("Preferences:")
-        for key, entry in list(prefs.items())[:15]:
+        for key, entry in _newest(prefs)[:15]:
             val = entry.get("value") if isinstance(entry, dict) else entry
             if val:
                 lines.append(f"  - {key.replace('_', ' ').title()}: {val}")
@@ -255,7 +274,7 @@ def format_memory_for_prompt(memory: dict | None) -> str:
     if projects:
         lines.append("")
         lines.append("Active Projects / Goals:")
-        for key, entry in list(projects.items())[:8]:
+        for key, entry in _newest(projects)[:8]:
             val = entry.get("value") if isinstance(entry, dict) else entry
             if val:
                 lines.append(f"  - {key.replace('_', ' ').title()}: {val}")
@@ -264,7 +283,7 @@ def format_memory_for_prompt(memory: dict | None) -> str:
     if rels:
         lines.append("")
         lines.append("People in their life:")
-        for key, entry in list(rels.items())[:10]:
+        for key, entry in _newest(rels)[:10]:
             val = entry.get("value") if isinstance(entry, dict) else entry
             if val:
                 lines.append(f"  - {key.replace('_', ' ').title()}: {val}")
@@ -273,7 +292,7 @@ def format_memory_for_prompt(memory: dict | None) -> str:
     if wishes:
         lines.append("")
         lines.append("Wishes / Plans / Wants:")
-        for key, entry in list(wishes.items())[:8]:
+        for key, entry in _newest(wishes)[:8]:
             val = entry.get("value") if isinstance(entry, dict) else entry
             if val:
                 lines.append(f"  - {key.replace('_', ' ').title()}: {val}")
@@ -282,7 +301,7 @@ def format_memory_for_prompt(memory: dict | None) -> str:
     if notes:
         lines.append("")
         lines.append("Other notes:")
-        for key, entry in list(notes.items())[:8]:
+        for key, entry in _newest(notes)[:8]:
             val = entry.get("value") if isinstance(entry, dict) else entry
             if val:
                 lines.append(f"  - {key}: {val}")
@@ -307,12 +326,14 @@ def remember(key: str, value: str, category: str = "notes") -> str:
 
 
 def forget(key: str, category: str = "notes") -> str:
-    memory = load_memory()
-    cat    = memory.get(category, {})
-    if key in cat:
-        del cat[key]
-        memory[category] = cat
-        save_memory(memory)
+    with _change:
+        memory = load_memory()
+        cat    = memory.get(category, {})
+        found  = key in cat
+        if found:
+            del cat[key]
+            save_memory(memory)
+    if found:
         return f"Forgotten: {category}/{key}"
     return f"Not found: {category}/{key}"
 

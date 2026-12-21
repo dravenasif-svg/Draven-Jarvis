@@ -14,3 +14,6 @@ last_messages.txt
 __pycache__/
 *.pyc
 backup_*/
+rust/target/
+logs/
+*.tmp

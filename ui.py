@@ -18,7 +18,7 @@ from PyQt6.QtCore import (
     QTimer, QUrl, pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QBrush, QColor, QDragEnterEvent, QDropEvent, QFont, QFontDatabase,
+    QBrush, QDragEnterEvent, QDropEvent, QFont, QFontDatabase,
     QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
     QRadialGradient, QShortcut,
 )
@@ -27,6 +27,12 @@ from PyQt6.QtWidgets import (
     QMainWindow, QPushButton, QScrollArea, QSizePolicy, QTextEdit,
     QVBoxLayout, QWidget, QProgressBar,
 )
+
+import appstate
+import theme
+from theme import QColor
+from ui_kit import while_seen
+
 
 def _base_dir() -> Path:
     if getattr(sys, "frozen", False):
@@ -45,7 +51,13 @@ _RIGHT_W = 340
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
 
-class C:
+class _Tinted(type):
+    """The colours below, in the colours of the identity in use."""
+    def __getattribute__(cls, name):
+        return theme.tint(type.__getattribute__(cls, name))
+
+
+class C(metaclass=_Tinted):
     BG        = "#00060a"
     PANEL     = "#010d14"
     PANEL2    = "#010f18"
@@ -286,7 +298,7 @@ class HudCanvas(QWidget):
 
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
-        self._tmr.start(16)
+        while_seen(self, self._tmr, 16)
 
     def _load_face(self, path: str):
         try:
@@ -457,7 +469,7 @@ class HudCanvas(QWidget):
             p.drawPixmap(int(cx - fsz / 2), int(cy - fsz / 2), scaled)
         else:
             orb_r = int(fw * 0.27 * self._scale)
-            oc    = (200, 0, 50) if self.muted else (0, 60, 110)
+            oc    = QColor("#c80032" if self.muted else "#003c6e").getRgb()[:3]
             for i in range(8, 0, -1):
                 r2  = int(orb_r * i / 8)
                 frc = i / 8
@@ -468,7 +480,7 @@ class HudCanvas(QWidget):
             p.setPen(QPen(qcol(C.PRI, min(255, int(self._halo * 2))), 1))
             p.setFont(QFont("Courier New", 13, QFont.Weight.Bold))
             p.drawText(QRectF(cx - 80, cy - 14, 160, 28),
-                       Qt.AlignmentFlag.AlignCenter, "J.A.R.V.I.S")
+                       Qt.AlignmentFlag.AlignCenter, theme.me()["dotted"])
 
         # particles
         for pt in self._particles:
@@ -622,7 +634,7 @@ class LogWidget(QTextEdit):
         self._pos    = 0
         tl = self._text.lower()
         if   tl.startswith("you:"):    self._tag = "you"
-        elif tl.startswith("jarvis:"): self._tag = "ai"
+        elif tl.startswith(("jarvis:", "vengeance:")): self._tag = "ai"
         elif tl.startswith("file:"):   self._tag = "file"
         elif "err" in tl:              self._tag = "err"
         else:                          self._tag = "sys"
@@ -702,7 +714,7 @@ class FileDropZone(QWidget):
         self._dash_offset = 0.0
         self._anim_tmr = QTimer(self)
         self._anim_tmr.timeout.connect(self._animate)
-        self._anim_tmr.start(40)
+        while_seen(self, self._anim_tmr, 40)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -1028,6 +1040,7 @@ class MainWindow(QMainWindow):
     _log_sig   = pyqtSignal(str)
     screen_wanted = pyqtSignal(str)
     camera_wanted = pyqtSignal()
+    tool_wanted   = pyqtSignal(str)
     _state_sig = pyqtSignal(str)
 
     def __init__(self, face_path: str):
@@ -1074,13 +1087,13 @@ class MainWindow(QMainWindow):
 
         self._clock_tmr = QTimer(self)
         self._clock_tmr.timeout.connect(self._tick_clock)
-        self._clock_tmr.start(1000)
+        while_seen(self, self._clock_tmr, 1000)
         self._tick_clock()
 
         # Metrik güncelleme timer'ı
         self._metric_tmr = QTimer(self)
         self._metric_tmr.timeout.connect(self._update_metrics)
-        self._metric_tmr.start(2000)
+        while_seen(self, self._metric_tmr, 2000)
         self._update_metrics()
 
         self._log_sig.connect(self._log.append_log)
@@ -1095,6 +1108,9 @@ class MainWindow(QMainWindow):
         sc_mute.activated.connect(self._toggle_mute)
         sc_full = QShortcut(QKeySequence("F11"), self)
         sc_full.activated.connect(self._toggle_fullscreen)
+
+    def closeEvent(self, e):
+        QApplication.quit()
 
     def _toggle_fullscreen(self):
         if self.isFullScreen():
@@ -1178,16 +1194,16 @@ class MainWindow(QMainWindow):
             return l
 
         lay.addWidget(_badge("MARK XXXIX", C.PRI_DIM))
-        lay.addSpacing(198)  # as wide as the buttons on the right, so the title stays in the middle
+        lay.addSpacing(198 + 4 * 40)  # as wide as the buttons on the right, so the title stays in the middle
         lay.addStretch()
 
         mid = QVBoxLayout(); mid.setSpacing(1)
-        title = QLabel("J.A.R.V.I.S")
+        title = QLabel(theme.me()["dotted"])
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setFont(QFont("Courier New", 17, QFont.Weight.Bold))
         title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         mid.addWidget(title)
-        sub = QLabel("Just A Rather Very Intelligent System")
+        sub = QLabel(theme.me()["long"])
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sub.setFont(QFont("Courier New", 7))
         sub.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
@@ -1195,6 +1211,19 @@ class MainWindow(QMainWindow):
         lay.addLayout(mid)
         lay.addStretch()
 
+        for word, what, tip in (("ORB", "orb_mode", "Small orb on the desktop  (F7)"), ("MIND", "graph", "Memory graph  (F8)"),
+                                ("SET", "settings", "Settings  (F9)"), ("ID", "identity", "Jarvis / Vengeance  (F10)")):
+            b = QPushButton(word)
+            b.setFixedSize(38, 26)
+            b.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setToolTip(tip)
+            b.setStyleSheet(f"QPushButton {{ color: {C.PRI}; background: {C.PANEL}; border: 1px solid {C.PRI_DIM}; }} "
+                            f"QPushButton:hover {{ border: 1px solid {C.PRI}; background: {C.PRI_GHO}; }}")
+            b.clicked.connect(lambda _, what=what: self.tool_wanted.emit(what))
+            lay.addWidget(b)
+            lay.addSpacing(2)
         self._cam_btn = QPushButton("CAMERA")
         self._cam_btn.setFixedSize(62, 26)
         self._cam_btn.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
@@ -1546,6 +1575,7 @@ class _RootShim:
 class _Switch(QObject):
     wanted = pyqtSignal(str)
     pressed = pyqtSignal(dict)  # something on the camera window
+    job = pyqtSignal(object)    # a function to run on the window thread
 
 
 class JarvisUI:
@@ -1557,6 +1587,11 @@ class JarvisUI:
         import hud_data
         self._app = QApplication.instance() or QApplication(sys.argv)
         self._app.setStyle("Fusion")
+        self._app.setQuitOnLastWindowClosed(False)  # the orb and the tray live on without a window
+        self.mode, self.level = appstate.get("mode"), 0.0
+        self._orb = self._tray = self._menu = self._show = None
+        self._made_for = theme.current()
+        self._extra = {}  # settings, graph and mission windows, made when first used
         self._face, self._tools, self._wins = face_path, tools, {}
         self._linked = self._last_state = None
         self._mic_silent, self._feed = False, None
@@ -1566,6 +1601,7 @@ class JarvisUI:
             self._screen, self._win = "v1", self._window("v1")
         self._switch = _Switch()
         self._switch.wanted.connect(self._show_screen)
+        self._switch.job.connect(lambda f: f())
         import camera
         self._switch.pressed.connect(self._camera_pressed)
         camera.on_command = self._switch.pressed.emit
@@ -1573,13 +1609,18 @@ class JarvisUI:
         self._camera_busy = False
         self._camera_timer = QTimer()  # also notices when its own × was clicked
         self._camera_timer.timeout.connect(self._look_at_camera)
-        self._camera_timer.start(500)
         self._looked = 0.0
+        if not self._win._ready:
+            self.mode = "hud"
         if not hidden:
-            self._play_intro()
-            self._win.show()
-            _VISIBLE.set()
-        else:
+            self._open()
+            if self.mode != "orb":
+                self._play_intro()
+                self._win.show()
+                _VISIBLE.set()
+        elif appstate.get("startup_orb") and self._win._ready:
+            self.orb.appear(asleep=True)  # a light on the desktop: not connected, microphone off
+        if hidden:
             self._get_ready()
         self.root = _RootShim(self._app)
 
@@ -1596,7 +1637,10 @@ class JarvisUI:
                 win._ready = MainWindow._check_config(win)
             win.screen_wanted.connect(self._show_screen)
             win.camera_wanted.connect(self._toggle_camera)
+            win.tool_wanted.connect(self._tool)
             QShortcut(QKeySequence("F6"), win).activated.connect(self._toggle_camera)
+            for key, what in (("F7", "orb_mode"), ("F8", "graph"), ("F9", "settings"), ("F10", "identity")):
+                QShortcut(QKeySequence(key), win).activated.connect(lambda what=what: self._tool(what))
             for i, v in enumerate(self.SCREENS, 1):
                 QShortcut(QKeySequence(f"F{i}"), win).activated.connect(lambda v=v: self._show_screen(v))
             self._wins[name] = win
@@ -1634,9 +1678,258 @@ class JarvisUI:
         if self._last_state:
             win._apply_state(self._last_state)
         self._screen, self._win = name, win
+        if self.mode == "orb":
+            return
         win.show()
         old.hide()
         win.activateWindow()
+
+    # --- orb, identity, tray and the extra windows -------------------------------------------------------------
+    def on_window_thread(self, f, wait=8.0):
+        """Run f where windows may be touched; safe from any thread. Gives back its answer."""
+        if threading.current_thread() is threading.main_thread():
+            return f()
+        done, out = threading.Event(), {}
+
+        def job():
+            try:
+                out["value"] = f()
+            except Exception as e:
+                out["error"] = e
+            done.set()
+        self._switch.job.emit(job)
+        if not done.wait(wait):
+            raise TimeoutError("the window did not answer")
+        if "error" in out:
+            raise out["error"]
+        return out.get("value")
+
+    @property
+    def orb(self):
+        if self._orb is None:
+            from ui_orb import Orb
+            self._orb = Orb(self)
+        return self._orb
+
+    def shown(self) -> bool:
+        return self.orb.isVisible() if self.mode == "orb" else self._win.isVisible() and not self._win.isMinimized()
+
+    def progress(self) -> float:
+        m = sys.modules.get("missions")
+        return m.progress() if m else -1.0
+
+    def user_talking(self) -> bool:
+        import registry
+        return bool(registry.live and registry.live.session and registry.live._user_talking())
+
+    def orb_clicked(self):
+        if self.orb.asleep:
+            import standby
+            standby.wake()  # same as the wake phrase
+        else:
+            self._set_mode("hud")
+
+    def set_mode(self, mode: str) -> None:
+        self.on_window_thread(lambda: self._set_mode(mode))
+
+    def _set_mode(self, mode):
+        win = self._win
+        if mode == "hud" and self.mode == "hud":  # already: bring it to the front
+            if win.isMinimized():
+                win.showNormal()
+            win.show()
+            win.raise_()
+            win.activateWindow()
+            return
+        if not win._ready:
+            return
+        self.mode = mode
+        appstate.put(mode=mode)
+        if mode == "orb":
+            if getattr(win, "intro", None):
+                win.intro.stop()
+            _VISIBLE.clear()  # the screens stop measuring
+            self.orb.set_state("MUTED" if win._muted else self._last_state or "THINKING")
+            self._fade(win, 0.0, lambda: (win.hide(), win.setWindowOpacity(1.0)))
+            self.orb.appear()
+        else:
+            _VISIBLE.set()
+            self._catch_up(win)
+            win.setWindowOpacity(0.0)
+            win.showNormal() if win.isMinimized() else win.show()
+            self._fade(win, 1.0)
+            self.orb.leave()
+            win.raise_()
+            win.activateWindow()
+
+    def _fade(self, win, to, then=None):
+        from PyQt6.QtCore import QPropertyAnimation
+        a = self._fading = QPropertyAnimation(win, b"windowOpacity", win)
+        a.setDuration(190)
+        a.setStartValue(win.windowOpacity())
+        a.setEndValue(to)
+        a.setEasingCurve(QEasingCurve.Type.OutCubic)
+        if then:
+            a.finished.connect(lambda: then() if self.mode == "orb" else win.setWindowOpacity(1.0))
+        a.start()
+
+    def _catch_up(self, win):
+        """A window that was hidden or is new gets the state of now."""
+        if hasattr(win, "linked"):
+            win.linked, win.mic_silent = bool(self._linked), self._mic_silent
+        if self._last_state:
+            win._apply_state(self._last_state)
+
+    def set_identity(self, who: str) -> None:
+        self.on_window_thread(lambda: self._set_identity(who))
+
+    def _set_identity(self, who):
+        if appstate.get("identity") != who:
+            appstate.put(identity=who)
+        self._made_for = who
+        for name, win in list(self._wins.items()):
+            if getattr(win, "intro", None):
+                win.intro.stop()
+                win.intro = None
+            if hasattr(win, "_sheet"):
+                win._sheet = win._sweep = win._back = None
+                win.update()
+        old = self._wins.get("v1")  # made of ordinary buttons, which keep their colours: make it new
+        if old and old._ready:
+            text = old._log.toPlainText()
+            del self._wins["v1"]
+            if self._win is old:
+                new = self._window("v1")
+                new.on_text_command = old.on_text_command
+                if new._muted != old._muted:
+                    new._toggle_mute()
+                new.setGeometry(old.geometry())
+                new._log.setPlainText(text)
+                self._win = new
+                self._catch_up(new)
+                if self.mode == "hud":
+                    new.show()
+            old.hide()
+            old.deleteLater()
+        if self._orb:
+            self._orb.update()
+        for w in self._extra.values():
+            w.restyle()
+        self._set_tray_icon()
+
+    def _tool(self, what):
+        """A button at the top of a screen, or its key."""
+        import registry
+        name = {"orb_mode": "orb_mode", "graph": "open_memory_graph", "settings": "open_settings", "identity": "switch_identity"}[what]
+        said = registry.run(name)
+        if said.startswith("NOT done"):
+            self.write_log("ERR: " + said)
+
+    def window(self, what):
+        """The settings, graph or mission window. Window thread only."""
+        if what not in self._extra:
+            if what == "graph":
+                from ui_graph import GraphWindow as W
+            elif what == "settings":
+                from ui_settings import SettingsWindow as W
+            else:
+                from ui_settings import MissionCard as W
+            self._extra[what] = W(self)
+        return self._extra[what]
+
+    def open_window(self, what, *args):
+        self.on_window_thread(lambda: self.window(what).open(*args))
+
+    def refresh_work(self):
+        """Missions or workflows changed (any thread)."""
+        def job():
+            import missions
+            if missions.current() or "mission" in self._extra:
+                self.window("mission").refresh()
+            if "settings" in self._extra:
+                self._extra["settings"].refresh()
+            if self._orb and self.mode == "orb":
+                self._orb.set_state(self._orb.state)
+        self._switch.job.emit(job)
+
+    def menu(self):
+        from PyQt6.QtWidgets import QMenu
+        import registry
+        if self._menu is None:
+            self._menu = QMenu()
+        m = self._menu
+        m.clear()
+        m.setStyleSheet(f"QMenu {{ background: {C.PANEL}; color: {C.WHITE}; border: 1px solid {C.BORDER_B}; padding: 5px; }}"
+                        f"QMenu::item {{ padding: 6px 22px; }} QMenu::item:selected {{ background: {C.BORDER}; }}")
+        if self._orb and self._orb.asleep:
+            m.addAction("Wake up", self.orb_clicked)
+            m.addAction("Do not show me while I sleep", lambda: (appstate.put(startup_orb=False), self._orb.leave()))
+            return m
+        do = lambda name, value="": lambda: registry.run(name, value)
+        other = "Vengeance" if theme.current() == "jarvis" else "Jarvis"
+        m.addAction("Full screen" if self.mode == "orb" else "Orb on the desktop", lambda: self._set_mode("hud" if self.mode == "orb" else "orb"))
+        m.addAction("Microphone on" if self.muted else "Microphone off", lambda: setattr(self, "muted", not self.muted))
+        m.addAction(f"Switch to {other}", do("switch_identity"))
+        m.addSeparator()
+        m.addAction("Memory graph", do("open_memory_graph"))
+        m.addAction("Missions", do("open_missions"))
+        m.addAction("Settings", do("open_settings"))
+        m.addSeparator()
+        m.addAction("Sleep until called", do("standby"))
+        m.addAction("Exit", do("exit"))
+        return m
+
+    def _set_tray_icon(self):
+        if not self._tray:
+            return
+        from PyQt6.QtGui import QIcon
+        pm = QPixmap(32, 32)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        g = QRadialGradient(16, 16, 15)
+        g.setColorAt(0, QColor("#ffffff"))
+        me = theme.me()
+        from PyQt6.QtGui import QColor as Plain
+        g.setColorAt(0.35, Plain(me["main"]))
+        g.setColorAt(1, Plain(me["deep"]))
+        p.setBrush(g)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(1, 1, 30, 30)
+        p.end()
+        self._tray.setIcon(QIcon(pm))
+        self._tray.setToolTip(me["name"].capitalize())
+
+    def _open(self):
+        """Once, when he really opens: tray, orb, and the signal of a second start."""
+        from PyQt6.QtCore import QWinEventNotifier
+        from PyQt6.QtWidgets import QSystemTrayIcon
+        import registry
+        import standby
+        registry.ui = self
+        self._camera_timer.start(500)
+        self._show = QWinEventNotifier(standby.show_event())
+        self._show.activated.connect(lambda *_: self._set_mode("hud"))
+        if appstate.get("tray") and QSystemTrayIcon.isSystemTrayAvailable():
+            self._tray = QSystemTrayIcon()
+            self._set_tray_icon()
+
+            def clicked(why):
+                if why == QSystemTrayIcon.ActivationReason.Trigger:
+                    self._set_mode("hud")
+                elif why == QSystemTrayIcon.ActivationReason.Context:
+                    from PyQt6.QtGui import QCursor
+                    self.menu().popup(QCursor.pos())
+            self._tray.activated.connect(clicked)
+            self._tray.show()
+        if self.mode == "orb":
+            self.orb.appear()
+        elif self._orb:
+            self._orb.leave()
+            self._orb.asleep = False
+
+    def quit(self):
+        self._switch.job.emit(self._app.quit)
 
     def _look_at_camera(self):
         if self._win.isVisible() and not getattr(self._win, "intro", None):  # not during the opening animation
@@ -1730,6 +2023,13 @@ class JarvisUI:
 
     def appear(self):
         self._get_ready()
+        if self._made_for != theme.current():  # "Wake up Vengeance" changed it while this copy slept
+            self._set_identity(theme.current())
+        self.mode = appstate.get("mode") if self._win._ready else "hud"
+        self._open()
+        if self.mode == "orb":
+            self._app.processEvents()
+            return
         _VISIBLE.set()
         self._play_intro()
         self._win.show()
@@ -1765,6 +2065,8 @@ class JarvisUI:
             intro.hurry()  # his voice is never late because of the picture
         self._linked = self._linked or state == "LISTENING"
         self._win._state_sig.emit(state)
+        if self._orb:
+            self._switch.job.emit(lambda: self._orb.set_state(state))
         if self._win.camera_on:
             import camera
             camera.send(state=state)
@@ -1774,7 +2076,12 @@ class JarvisUI:
         self._mic_silent = ("your microphone is muted" in low
                             or self._mic_silent and "microphone is working" not in low)
         self._win._log_sig.emit(text)
-        if self._win.camera_on and text.startswith(("Jarvis:", "You:", "Claude:")):
+        if text.startswith("ERR"):
+            import logs
+            logs.error(text[4:].strip())
+            if self._orb and self.mode == "orb":
+                self._switch.job.emit(self._orb.warn)
+        if self._win.camera_on and text.startswith(("Jarvis:", "Vengeance:", "You:", "Claude:")):
             import camera
             camera.send(caption=text[:200], caption_at=time.time())
 

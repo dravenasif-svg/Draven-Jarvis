@@ -33,41 +33,40 @@ def _load_api_key() -> str:
     except Exception as e:
         raise RuntimeError(f"Failed to load OpenRouter API key: {e}")
 
+# Free models only, the quick ones first. OpenRouter changes them often: _alive() leaves out those that are gone.
 TEXT_MODELS: list[str] = [
-    "nvidia/nemotron-3-super-120b-a12b:free",
-    "nousresearch/hermes-3-llama-3.1-405b:free",
-    "minimax/minimax-m2.5:free",
-    "meta-llama/llama-3.3-70b-instruct:free",
-    "qwen/qwen3-next-80b-a3b-instruct:free",
-    "qwen/qwen3-coder:free",
     "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
-    "google/gemma-3-27b-it:free",
-    "arcee-ai/trinity-large-preview:free",
-    "z-ai/glm-4.5-air:free",
-    "nvidia/nemotron-3-nano-30b-a3b:free",
-    "cognitivecomputations/dolphin-mistral-24b-venice-edition:free",
-    "google/gemma-3-12b-it:free",
-    "nvidia/nemotron-nano-12b-v2-vl:free",
-    "nvidia/nemotron-nano-9b-v2:free",
-    "google/gemma-3-4b-it:free",
-    "google/gemma-3n-e4b-it:free",
-    "meta-llama/llama-3.2-3b-instruct:free",
-    "google/gemma-3n-e2b-it:free",
-    "liquid/lfm-2.5-1.2b-instruct:free",
-    "liquid/lfm-2.5-1.2b-thinking:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "z-ai/glm-5.3:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
 ]
 
 VISION_MODELS: list[str] = [
-    "nvidia/nemotron-nano-12b-v2-vl:free",
-    "nvidia/llama-nemotron-embed-vl-1b-v2:free",
     "google/gemma-4-31b-it:free",
     "google/gemma-4-26b-a4b-it:free",
-    "google/gemma-3n-e4b-it:free",
-    "google/gemma-3n-e2b-it:free",
-    "meta-llama/llama-3.3-70b-instruct:free",
-    "nvidia/nemotron-3-super-120b-a12b:free",
+    "nvidia/nemotron-3.5-super-vl:free",
 ]
+
+FAMILIES = ("google/gemma", "nvidia/nemotron", "z-ai/glm", "meta-llama/llama", "qwen/qwen")  # when none of these is left
+_list = {"at": 0.0, "free": {}}
+
+
+def _alive(pool: list[str], vision: bool = False) -> list[str]:
+    """The models of `pool` that OpenRouter still has for free; looked up at most once a day."""
+    if time.time() - _list["at"] > 86400:
+        _list["at"] = time.time()
+        try:
+            data = requests.get("https://openrouter.ai/api/v1/models", timeout=8).json()["data"]
+            _list["free"] = {m["id"]: m["architecture"]["input_modalities"] for m in data if m["id"].endswith(":free")}
+        except Exception as e:
+            logger.warning(f"[OpenRouter] no list of models: {e}")
+    free = _list["free"]
+    if not free:
+        return pool
+    return [m for m in pool if m in free] or [
+        m for f in FAMILIES for m in free if m.startswith(f) and (not vision or "image" in free[m])][:4]
+
 
 API_URL               = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MAX_TOKENS    = 4096
@@ -78,6 +77,25 @@ RETRY_DELAY           = 2    # seconds between retries
 RATE_LIMIT_COOLDOWN   = 60   # seconds before retrying a rate-limited model
 
 _rate_limited: dict[str, float] = {}
+
+def _gemini(messages: list[dict], as_json: bool) -> Optional[str]:
+    """The last resort for text, with the user's own Gemini key: the free models of OpenRouter are often overloaded."""
+    if not all(isinstance(m["content"], str) for m in messages):
+        return None
+    try:
+        from google import genai
+        from google.genai import types
+        key = json.loads(API_KEY_PATH.read_text(encoding="utf-8")).get("gemini_api_key")
+        c = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=25000))
+        r = c.models.generate_content(
+            model="gemini-3.1-flash-lite", contents=messages[-1]["content"], config=types.GenerateContentConfig(
+                system_instruction=messages[0]["content"], temperature=0.2,
+                response_mime_type="application/json" if as_json else None))
+        return (r.text or "").strip() or None
+    except Exception as e:
+        logger.warning(f"[Gemini] {type(e).__name__}: {str(e)[:160]}")
+        return None
+
 
 class OpenRouterClient:
 
@@ -117,7 +135,7 @@ class OpenRouterClient:
         payload: dict = {
             "model":       model,
             "messages":    messages,
-            "max_tokens":  max_tokens,
+            "max_tokens":  max(max_tokens, 500),  # today's models think first, and that counts too
             "temperature": temperature,
         }
         if response_format:
@@ -132,7 +150,7 @@ class OpenRouterClient:
                     timeout=REQUEST_TIMEOUT,
                 )
 
-                if resp.status_code == 429:
+                if resp.status_code in (429, 404):  # used up for now, or gone
                     self._mark_rate_limited(model)
                     return None
 
@@ -181,7 +199,7 @@ class OpenRouterClient:
                 f"falling back to pool: {model}"
             )
 
-        for m in pool:
+        for m in _alive(pool, pool is VISION_MODELS):
             if self._is_rate_limited(m):
                 continue
             logger.info(f"[OpenRouter] Trying: {m}")
@@ -190,6 +208,9 @@ class OpenRouterClient:
                 logger.info(f"[OpenRouter] ✓ Success: {m}")
                 return result
 
+        said = _gemini(messages, bool(response_format))
+        if said:
+            return said
         raise RuntimeError(
             "[OpenRouter] All models failed or are rate-limited. "
             "Check your API key and network connection."

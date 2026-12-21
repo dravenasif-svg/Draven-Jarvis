@@ -9,13 +9,15 @@ from pathlib import Path
 
 import numpy as np
 from PyQt6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer
-from PyQt6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF
+from PyQt6.QtGui import QBrush, QFont, QFontMetricsF, QImage, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF
 from PyQt6.QtWidgets import QWidget
+
+import theme
+from theme import QColor, light
 
 CYAN, ICE, TEAL, BLUE, WHITE, GREEN = "#5ee8ff", "#dff8ff", "#35b4c8", "#2f86e8", "#ffffff", "#63dda9"
 OPEN = 2.9      # seconds until the screen opens up; the song plays alone for 3.5 s
 OPENING = 0.95  # how long that takes
-NAME = "J.A.R.V.I.S"
 LETTERS, EACH = 1.45, 0.06               # when his name begins, and the time between letters
 CHECKS, NEXT = 1.60, 0.17                # the same for the four readings
 RINGS = (0.60, 0.78, 0.96, 1.14, 1.32)   # when each ring appears
@@ -141,8 +143,8 @@ class Intro(QWidget):
             gx, gz = X * deep * 0.9, deep * 2.2
             lines = sum(np.exp(-(np.abs(g - np.round(g)) / np.maximum(0.018 * deep, 0.012)) ** 2) for g in (gx, gz))
         floor = np.where(down > 0.12, lines * np.exp(-(X / 3.4) ** 2) * np.clip((down - 0.12) * 1.6, 0, 1) * 0.10, 0)
-        rgb = (light[..., None] * np.array([0.010, 0.060, 0.088], np.float32) + pool[..., None] * np.array([0.015, 0.11, 0.15], np.float32)
-               + floor[..., None] * np.array([0.25, 0.85, 1.0], np.float32) + np.array([0.002, 0.010, 0.016], np.float32))
+        rgb = (light[..., None] * light(0.010, 0.060, 0.088) + pool[..., None] * light(0.015, 0.11, 0.15)
+               + floor[..., None] * light(0.25, 0.85, 1.0) + light(0.002, 0.010, 0.016))
         self.back = QPixmap.fromImage(picture(rgb))
         self.back.setDevicePixelRatio(z)
         # the beam of the projector, with faint rays in it
@@ -152,7 +154,7 @@ class Intro(QWidget):
         rays = 1 + 0.22 * np.sin(q * 23) + 0.16 * np.sin(q * 41 + 1) + 0.10 * np.sin(q * 9 + 2)
         a = np.exp(-(q * 1.35) ** 4) * rays * ((1 - v) ** 1.15 * 0.34 + 0.02 * (1 - v)) * np.clip(v * 25, 0, 1)
         a *= np.clip((1 - np.abs(u)) * 8, 0, 1)
-        self.beam = QPixmap.fromImage(picture(np.array([0.30, 0.85, 1.0]) * a[..., None], a))
+        self.beam = QPixmap.fromImage(picture(light(0.30, 0.85, 1.0) * a[..., None], a))
         self.spot, self.wide_spot = blob(256, 3.2, "#52dcff"), blob(256, 1.9, "#1c9fd0")
         # the sheet the hologram is drawn on, and the fine lines that run through it; a little coarser than the
         # screen, as that lets every picture be ready in time
@@ -161,7 +163,8 @@ class Intro(QWidget):
         self.layer = QImage(self.lw, self.lh, QImage.Format.Format_ARGB32_Premultiplied)
         self.mask = np.zeros(self.lw * self.lh, np.uint8)
         a = np.arange(256) / 255  # brightness to colour: blue, then cyan, then white-hot
-        c = [np.interp(a, (0, 0.35, 0.75, 1), v) * a for v in ((0.20, 0.38, 0.80, 1), (0.62, 0.90, 0.98, 1), (1, 1, 1, 1))]
+        steps = [light(*rgb) for rgb in ((0.20, 0.62, 1), (0.38, 0.90, 1), (0.80, 0.98, 1), (1, 1, 1))]
+        c = [np.interp(a, (0, 0.35, 0.75, 1), v) * a for v in np.array(steps).T]
         r8, g8, b8 = (np.round(v * 255).astype(np.uint32) for v in c)
         self.heat = (np.arange(256, dtype=np.uint32) << 24) | (r8 << 16) | (g8 << 8) | b8
         tile = QPixmap(64, max(3, round(3 * z)))
@@ -526,7 +529,7 @@ class Intro(QWidget):
     @staticmethod
     def _letters(p, t, at, low, size, gap, wide, font):
         p.setFont(font)
-        for i, (c, w) in enumerate(zip(NAME, wide)):
+        for i, (c, w) in enumerate(zip(theme.me()["dotted"], wide)):
             on = float(soft((t - LETTERS - i * EACH) / 0.55))
             if on > 0:
                 off = size * 0.35 * (1 - on) + 0.8  # red and blue light meet as it sharpens
@@ -541,9 +544,9 @@ class Intro(QWidget):
             size = r * 0.25
             f, m = self.font_(size, name="Bahnschrift Light")
             gap = size * 0.30
-            wide = [m.horizontalAdvance(c) for c in NAME]
-            at = x - (sum(wide) + gap * (len(NAME) - 1)) / 2
-            done = t > LETTERS + len(NAME) * EACH + 0.55
+            wide = [m.horizontalAdvance(c) for c in theme.me()["dotted"]]
+            at = x - (sum(wide) + gap * (len(theme.me()["dotted"]) - 1)) / 2
+            done = t > LETTERS + len(theme.me()["dotted"]) * EACH + 0.55
             left = round(at - size)
             if done and self.name is None:
                 self.name = QPixmap(round((2 * (x - left)) * self.fine), round(size * 2 * self.fine))

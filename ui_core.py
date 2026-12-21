@@ -4,10 +4,12 @@ import time
 
 from PyQt6.QtCore import QByteArray, QPointF, QRectF, Qt
 from PyQt6.QtGui import (
-    QFont, QFontDatabase, QLinearGradient, QPainter, QPainterPath, QPen, QColor, QPixmap, QPolygonF, QRadialGradient,
+    QFont, QFontDatabase, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient,
 )
 from PyQt6.QtSvg import QSvgRenderer
 
+import theme
+from theme import QColor
 from ui_hud import ROOT, HudWindow, col
 
 CYAN, TEAL, ICE, DIM, FAINT = "#12dcf0", "#1fa3b4", "#cfe6f2", "#5f7c88", "#42636f"
@@ -37,6 +39,12 @@ ICONS = {  # drawn on a 24 x 24 grid
     "cloud": '<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19.500 10 4 4 0 0 1 18 18z"/>',
     "rain": '<path d="M7 14a4.500 4.500 0 1 1 1-8.900A6 6 0 0 1 19 7a3.800 3.800 0 0 1-1 7M8 17l-1 4M12.500 17l-1 4M17 17l-1 4"/>',
     "snow": '<path d="M12 2v20M3.500 7l17 10M3.500 17l17-10"/>',
+    "orb": '<circle cx="12" cy="12" r="5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/>',
+    "graph": '<circle cx="5" cy="6" r="2.500"/><circle cx="19" cy="8" r="2.500"/><circle cx="11" cy="18" r="2.500"/>'
+             '<path d="M7.400 6.400l9.200 1.200M6 8.300l4 7.500M17.500 10l-5 6"/>',
+    "sliders": '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h7M15 18h5"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/>'
+               '<circle cx="13" cy="18" r="2"/>',
+    "swap": '<path d="M7 4 3 8l4 4M3 8h15M17 12l4 4-4 4M21 16H6"/>',
     "place": '<path d="M12 22c5-6 7-9 7-12a7 7 0 1 0-14 0c0 3 2 6 7 12z"/><circle cx="12" cy="10" r="2.500"/>',
 }
 
@@ -49,7 +57,9 @@ BUTTONS = {"voice": ("m", 339, 731, 79, 38), "send": ("m", 1023, 731, 38, 38), "
            "d_diag": ("m", 338, 204, 32, 22), "d_env": ("m", 338, 425, 32, 22),
            "d_threat": ("m", 1225, 200, 32, 22), "d_power": ("m", 1225, 390, 32, 22),
            "close": ("r", 1324, 34, 34, 34), "v1": ("r", 1206, 34, 34, 34), "v2": ("r", 1240, 34, 34, 34),
-           "v3": ("r", 1274, 34, 34, 34)}
+           "v3": ("r", 1274, 34, 34, 34),
+           "orb_mode": ("r", 1058, 34, 34, 34), "graph": ("r", 1092, 34, 34, 34), "settings": ("r", 1126, 34, 34, 34),
+           "identity": ("r", 1160, 34, 34, 34)}
 
 
 class CoreWindow(HudWindow):
@@ -298,11 +308,15 @@ class CoreWindow(HudWindow):
             p.setBrush(QColor("#08e2f2") if fill else Qt.BrushStyle.NoBrush)
             p.drawPolygon(QPolygonF([QPointF(59, 51 - r), QPointF(59 + r, 51), QPointF(59, 51 + r), QPointF(59 - r, 51)]))
         self.text(p, 90, 36.5, "STARK INDUSTRIES / MARK VII", 8, TEAL, gap=1.42)
-        self.big(p, 90, 65, "J.A.R.V.I.S.", 21, "#f2f8fc", gap=4.5, weight=QFont.Weight.Medium)
+        self.big(p, 90, 65, "J.A.R.V.I.S." if theme.current() == "jarvis" else theme.me()["dotted"], 21, "#f2f8fc", gap=4.5, weight=QFont.Weight.Medium)
         p.save()
         p.translate(2 * self.mid, 0)
         self.box(p, 1324, 34, 34, 34, hot=self._hot == "close", fill=False)
         self.icon(p, "power", 1333, 43, 16, RED if self._hot == "close" else "#1fb6c8")
+        for name, ic in (("orb_mode", "orb"), ("graph", "graph"), ("settings", "sliders"), ("identity", "swap")):
+            x = BUTTONS[name][1]
+            self.box(p, x, 34, 35, 34, hot=self._hot == name, fill=False)
+            self.icon(p, ic, x + 9, 43, 16, CYAN if self._hot == name else "#1fb6c8")
         for i, v in enumerate(("v1", "v2", "v3")):
             x, on = 1206 + i * 34, v == "v3"
             self.box(p, x, 34, 35, 34, hot=self._hot == v, fill=False)
@@ -421,7 +435,7 @@ class CoreWindow(HudWindow):
 
     def _footer(self, p):
         y, W = self._foot(), self.W
-        w = self.text(p, 42, y, "J.A.R.V.I.S. OS ", 7.8, FAINT, gap=0.1)
+        w = self.text(p, 42, y, theme.me()["dotted"] + " OS ", 7.8, FAINT, gap=0.1)
         self.text(p, 42 + w + 1, y, "v7.2.04", 7.8, "#1f9cad", True, gap=0.1)
         self.icon(p, "lines", W / 2 - 76, y - 9, 13, "#35606d")
         self.text(p, W / 2 - 57, y, "SYNCHRONIZED AUDIO FEEDBACK ENABLED", 7.8, FAINT, gap=0.1)
@@ -540,7 +554,7 @@ class CoreWindow(HudWindow):
             self.text(p, 530, 753.5, "Speak or type a command...", 11, "#4d6672", gap=0.6)
         age, stay = time.time() - self.caption_at, 5 + len(self.caption) * 0.06
         if self.caption and age < stay:
-            who = f"{self.caption_who}: " if self.caption_who in ("YOU", "JARVIS", "CLAUDE", "FILE") else ""
+            who = f"{theme.me()['name'] if self.caption_who == 'JARVIS' else self.caption_who}: " if self.caption_who in ("YOU", "JARVIS", "CLAUDE", "FILE") else ""
             rows = [""]
             for word in (who + self.caption).split():
                 if len(rows[-1]) + len(word) > 84:
@@ -554,8 +568,8 @@ class CoreWindow(HudWindow):
                 self.text(p, 700, (654 if len(rows) == 1 else 648) + 14 * i, row, 9.2, c, gap=0.3, align="c")
             p.setOpacity(1)
             return
-        say = {"LISTENING": "Awaiting your instruction", "SPEAKING": "Jarvis is speaking", "MUTED": "Microphone is off",
-               "THINKING": "Working on it" if self.linked else "Connecting to Jarvis"}.get(self.state, "Connecting to Jarvis")
+        say = {"LISTENING": "Awaiting your instruction", "SPEAKING": f"{theme.me()['name'].capitalize()} is speaking", "MUTED": "Microphone is off",
+               "THINKING": "Working on it" if self.linked else f"Connecting to {theme.me()['name'].capitalize()}"}.get(self.state, f"Connecting to {theme.me()['name'].capitalize()}")
         w = self.text(p, 700, 654.8, say, 8, "#4b7f8c", gap=1.04, align="c") / 2 + 10
         for a, b in ((700 - w - 35, 700 - w), (700 + w + 35, 700 + w)):
             g = QLinearGradient(a, 0, b, 0)

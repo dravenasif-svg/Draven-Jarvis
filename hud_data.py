@@ -15,23 +15,20 @@ from pathlib import Path
 
 import psutil
 
+import appstate
 import standby
 
 ROOT = Path(__file__).resolve().parent
-SETTINGS = ROOT / "config" / "screen.json"
 OUTREACH = Path.home() / "video-automation/remotion-studio/outreach/sent-contacts.md"
 _MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def settings() -> dict:
-    try:
-        return json.loads(SETTINGS.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    return appstate.saved()
 
 
 def save_setting(key, value):
-    SETTINGS.write_text(json.dumps({**settings(), key: value}, indent=2), encoding="utf-8")
+    appstate.put(**{key: value})
 
 
 def outreach() -> dict | None:

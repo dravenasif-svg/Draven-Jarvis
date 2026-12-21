@@ -7,13 +7,15 @@ import subprocess
 import platform
 from pathlib import Path
 
-try:
-    import pyautogui
-    pyautogui.FAILSAFE = True
-    pyautogui.PAUSE    = 0.05
-    _PYAUTOGUI = True
-except ImportError:
-    _PYAUTOGUI = False
+from lazy import Lazy
+
+
+def _setup(m):
+    m.FAILSAFE, m.PAUSE = True, 0.05
+
+
+pyautogui = Lazy("pyautogui", _setup)  # loaded with the first command
+_PYAUTOGUI = True
 
 try:
     import pyperclip

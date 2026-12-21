@@ -32,6 +32,14 @@ def current() -> str:
     return name if name in VOICES else "default"
 
 
+def in_use() -> str:
+    """Vengeance may have a voice of his own (a setting); otherwise both speak with the chosen one."""
+    import appstate
+    import theme
+    own = theme.me()["voice"]
+    return own if own in VOICES and appstate.get("identity_voice") else current()
+
+
 def choose(name: str) -> bool:
     if name not in VOICES:
         return False

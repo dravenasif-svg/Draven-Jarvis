@@ -19,7 +19,7 @@ echo [4/4] Wake word
 py -3.13 -m venv wake\.venv || goto failed
 wake\.venv\Scripts\python.exe -m pip install -r wake\requirements.txt || goto failed
 echo.
-echo Done. Double-click "Start Jarvis.bat".
+echo Done. Double-click "Start Jarvis.bat". For opening by voice: Settings (F9), Startup.
 pause
 exit /b 0
 :failed
