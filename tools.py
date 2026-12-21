@@ -282,20 +282,6 @@ DECLARATIONS = [
         }
     },
     {
-        "name": "dev_agent",
-        "description": "Builds complete multi-file projects from scratch: plans, writes files, installs deps, opens VSCode, runs and fixes errors.",
-        "parameters": {
-            "type": "OBJECT",
-            "properties": {
-                "description":  {"type": "STRING", "description": "What the project should do"},
-                "language":     {"type": "STRING", "description": "Programming language (default: python)"},
-                "project_name": {"type": "STRING", "description": "Optional project folder name"},
-                "timeout":      {"type": "INTEGER", "description": "Run timeout in seconds (default: 30)"},
-            },
-            "required": ["description"]
-        }
-    },
-    {
         "name": "mission",
         "description": (
             "Mission mode, for a goal that needs three or more steps with different tools, like 'prepare my editing workspace' or "
@@ -308,6 +294,44 @@ DECLARATIONS = [
                 "action": {"type": "STRING", "enum": ["plan", "approve", "status", "pause", "resume", "cancel", "retry", "skip", "replan", "history"],
                            "description": "approve: the user agreed to the plan or to the step that is waiting. retry, skip, replan: after a step failed"},
                 "goal":   {"type": "STRING", "description": "For plan: everything the user said about the goal"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "file_workspace",
+        "description": (
+            "YOUR OWN file window, for LOOKING at drives and folders without Windows Explorer: 'inspect drive I', 'open the CLIPFARM folder', "
+            "'find my videos', 'show the largest files', 'what takes up the space'. It never changes anything; to change files use file_controller."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {"type": "STRING", "enum": ["open", "inspect", "find", "largest", "storage", "explorer", "close"],
+                           "description": "open a folder; inspect: content and sizes; find files; largest files; storage: what uses the space; explorer: show the folder in Windows Explorer, only if the user says Explorer"},
+                "path":   {"type": "STRING", "description": "Drive ('I:'), folder, or only a folder's name. Empty: the folder shown now"},
+                "name":   {"type": "STRING", "description": "For find: a part of the file name"},
+                "type":   {"type": "STRING", "description": "For find and largest: videos, pictures, music, documents, archives, programs, code, or an ending like mp4"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "workshop",
+        "description": (
+            "Your workshop with a team of AI agents. build: a new program or game for the user ('build ONYX, a music player'). improve: a new "
+            "ability for YOURSELF ('add this ability to yourself', 'learn how to do this', 'make a plugin for yourself', 'improve your brain'). "
+            "scan: look on GitHub for abilities you do not have. Both build and improve first make a plan and start nothing: after their result "
+            "say only that you are planning. Later you are told how it went."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {"type": "STRING", "enum": ["open", "build", "improve", "approve", "cancel", "status", "scan", "stop_scan", "found", "implement",
+                                                       "start_project", "abilities", "turn_on", "turn_off", "remove", "restore"],
+                           "description": "approve: the user agreed to the plan, or to adding the tested ability. found: what the scan found. implement: build "
+                                          "a found one. start_project: run a finished program. abilities: what was added to you"},
+                "what":   {"type": "STRING", "description": "build and improve: everything the user said about it. Others: the name of the feature, project or ability"},
             },
             "required": ["action"]
         }
@@ -596,11 +620,12 @@ registry.TOOLS = DECLARATIONS
 
 
 def declarations() -> list[dict]:
-    """With the application actions that exist right now."""
+    """With the application actions and the added abilities that exist right now."""
+    import plugins
     for d in DECLARATIONS:
         if d["name"] == "app_control":
             d["parameters"]["properties"]["action"]["enum"] = sorted(registry.ACTIONS)
-    return DECLARATIONS
+    return DECLARATIONS + plugins.declarations()
 
 
 def risky_step(name: str, args: dict) -> str:
@@ -628,7 +653,18 @@ def risky_step(name: str, args: dict) -> str:
             return "shut down or restart the computer"
     if name == "operate_screen" and args.get("approved_action"):
         return f"{args['approved_action']}"
+    if name == "workshop":
+        import agents
+        what = str(args.get("what") or "")
+        return (agents.asking() if a == "approve" else agents.launch_ask(what) if a == "start_project" else f"take the added ability {what} out of me"
+                if a == "remove" else f"put the earlier version of {what} back" if a == "restore" else "")
+    if name not in _OWN:
+        import plugins
+        return plugins.asks(name)
     return ""
+
+
+_OWN = {d["name"] for d in DECLARATIONS}
 
 
 def failed(result: str) -> bool:
@@ -708,8 +744,9 @@ def call(name: str, args: dict, ui=None, speak=None, live=None, approved: bool =
         from actions.code_helper import code_helper
         return code_helper(parameters=a, player=ui, speak=speak) or "Done."
     if name == "dev_agent":
-        from actions.dev_agent import dev_agent
-        return dev_agent(parameters=a, player=ui, speak=speak) or "Done."
+        import agents  # the old builder installed packages without asking; the agents do it safely
+        agents.start(str(a.get("description") or ""))
+        return "I am making a plan for it; nothing is started yet."
     if name == "web_search":
         from actions.web_search import web_search
         return web_search(parameters=a, player=ui) or "Done."
@@ -747,4 +784,13 @@ def call(name: str, args: dict, ui=None, speak=None, live=None, approved: bool =
         return graph.recall(str(a.get("about") or ""))
     if name == "app_control":
         return registry.run(a.get("action"), a.get("value"))
+    if name == "file_workspace":
+        import filework
+        return filework.tool(str(a.get("action") or "open").lower(), str(a.get("path") or ""), str(a.get("name") or ""), str(a.get("type") or ""), ui)
+    if name == "workshop":
+        import workshop
+        return workshop.tool(str(a.get("action") or "status").lower(), str(a.get("what") or ""))
+    import plugins
+    if plugins.owner(name):
+        return plugins.call(name, a)
     return f"NOT done: there is no tool called {name}."

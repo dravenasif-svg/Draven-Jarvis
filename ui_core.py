@@ -44,6 +44,8 @@ ICONS = {  # drawn on a 24 x 24 grid
              '<path d="M7.400 6.400l9.200 1.200M6 8.300l4 7.500M17.500 10l-5 6"/>',
     "sliders": '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h7M15 18h5"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/>'
                '<circle cx="13" cy="18" r="2"/>',
+    "folder": '<path d="M3 6h6l2 2.500h10V19H3z"/>',
+    "flask": '<path d="M10 3v6L4.500 19a1.500 1.500 0 0 0 1.300 2h12.400a1.500 1.500 0 0 0 1.300-2L14 9V3M8.500 3h7M7.500 15h9"/>',
     "swap": '<path d="M7 4 3 8l4 4M3 8h15M17 12l4 4-4 4M21 16H6"/>',
     "place": '<path d="M12 22c5-6 7-9 7-12a7 7 0 1 0-14 0c0 3 2 6 7 12z"/><circle cx="12" cy="10" r="2.500"/>',
 }
@@ -58,7 +60,7 @@ BUTTONS = {"voice": ("m", 339, 731, 79, 38), "send": ("m", 1023, 731, 38, 38), "
            "d_threat": ("m", 1225, 200, 32, 22), "d_power": ("m", 1225, 390, 32, 22),
            "close": ("r", 1324, 34, 34, 34), "v1": ("r", 1206, 34, 34, 34), "v2": ("r", 1240, 34, 34, 34),
            "v3": ("r", 1274, 34, 34, 34),
-           "orb_mode": ("r", 1058, 34, 34, 34), "graph": ("r", 1092, 34, 34, 34), "settings": ("r", 1126, 34, 34, 34),
+           "files": ("r", 990, 34, 34, 34), "workshop": ("r", 1024, 34, 34, 34), "orb_mode": ("r", 1058, 34, 34, 34), "graph": ("r", 1092, 34, 34, 34), "settings": ("r", 1126, 34, 34, 34),
            "identity": ("r", 1160, 34, 34, 34)}
 
 
@@ -313,7 +315,7 @@ class CoreWindow(HudWindow):
         p.translate(2 * self.mid, 0)
         self.box(p, 1324, 34, 34, 34, hot=self._hot == "close", fill=False)
         self.icon(p, "power", 1333, 43, 16, RED if self._hot == "close" else "#1fb6c8")
-        for name, ic in (("orb_mode", "orb"), ("graph", "graph"), ("settings", "sliders"), ("identity", "swap")):
+        for name, ic in (("files", "folder"), ("workshop", "flask"), ("orb_mode", "orb"), ("graph", "graph"), ("settings", "sliders"), ("identity", "swap")):
             x = BUTTONS[name][1]
             self.box(p, x, 34, 35, 34, hot=self._hot == name, fill=False)
             self.icon(p, ic, x + 9, 43, 16, CYAN if self._hot == name else "#1fb6c8")

@@ -78,22 +78,16 @@ RATE_LIMIT_COOLDOWN   = 60   # seconds before retrying a rate-limited model
 
 _rate_limited: dict[str, float] = {}
 
-def _gemini(messages: list[dict], as_json: bool) -> Optional[str]:
-    """The last resort for text, with the user's own Gemini key: the free models of OpenRouter are often overloaded."""
+def _others(messages: list[dict], as_json: bool) -> Optional[str]:
+    """The last resort for text: the user's other AI services (providers.py). OpenRouter's free models are often overloaded."""
     if not all(isinstance(m["content"], str) for m in messages):
         return None
     try:
-        from google import genai
-        from google.genai import types
-        key = json.loads(API_KEY_PATH.read_text(encoding="utf-8")).get("gemini_api_key")
-        c = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=25000))
-        r = c.models.generate_content(
-            model="gemini-3.1-flash-lite", contents=messages[-1]["content"], config=types.GenerateContentConfig(
-                system_instruction=messages[0]["content"], temperature=0.2,
-                response_mime_type="application/json" if as_json else None))
-        return (r.text or "").strip() or None
+        import providers
+        said, _ = providers.ask("quick", messages[0]["content"], messages[-1]["content"], as_json, 4000, 25, skip=("openrouter",))
+        return json.dumps(said) if as_json else said
     except Exception as e:
-        logger.warning(f"[Gemini] {type(e).__name__}: {str(e)[:160]}")
+        logger.warning(f"[Other services] {str(e)[:160]}")
         return None
 
 
@@ -151,6 +145,9 @@ class OpenRouterClient:
                 )
 
                 if resp.status_code in (429, 404):  # used up for now, or gone
+                    if "per-day" in resp.text:
+                        import providers
+                        providers._spent[API_URL.rsplit("/chat", 1)[0]] = int(resp.headers.get("X-RateLimit-Reset") or (time.time() + 3600) * 1000) / 1000
                     self._mark_rate_limited(model)
                     return None
 
@@ -190,6 +187,11 @@ class OpenRouterClient:
         temperature: float = DEFAULT_TEMPERATURE,
         response_format: Optional[dict] = None,
     ) -> str:
+        import providers
+        if providers.spent(dict(providers.DEFAULT[0])):  # nothing free is left today: do not lose time with it
+            said = _others(messages, bool(response_format))
+            if said:
+                return said
         if model and not self._is_rate_limited(model):
             result = self._call(model, messages, max_tokens, temperature, response_format)
             if result:
@@ -208,7 +210,7 @@ class OpenRouterClient:
                 logger.info(f"[OpenRouter] ✓ Success: {m}")
                 return result
 
-        said = _gemini(messages, bool(response_format))
+        said = _others(messages, bool(response_format))
         if said:
             return said
         raise RuntimeError(

@@ -41,6 +41,7 @@ from memory.memory_manager import (
 )
 
 import appactions
+import plugins
 import appstate
 import logs
 import missions
@@ -125,7 +126,7 @@ class JarvisLive:
         self.session        = None
         self._intro_until   = 0.0    # the mic stays off until then, so he does not answer the intro song
         self._model         = LIVE_MODELS[0]  # the one he is talking through
-        self._switch        = None   # ("voice" | "identity" | "audio", name): needs a new connection
+        self._switch        = None   # ("voice" | "identity" | "audio" | "abilities", name): needs a new connection
         self._mic_again     = False  # open the microphone anew
         self.connected      = False
         self.mic_name       = ""
@@ -742,7 +743,9 @@ class JarvisLive:
                             "identity": f"[The user just switched to you, {theme.me()['name']}. Say one short line in your own "
                                         "manner that shows you are here. Do not greet as if you were just opened. Call no tools.]",
                             "audio": "[Your microphone and speakers were restarted. Say in a few words that you hear them again. "
-                                     "Call no tools.]"}[what])
+                                     "Call no tools.]",
+                            "abilities": "[Your list of abilities just changed: one was added, changed, or taken out. Say in one short line that you are "
+                                         "back and up to date. Call no tools.]"}[what])
 
             except Exception as e:
                 if not self._switch:
@@ -783,6 +786,7 @@ def main():
 
     def runner():
         ui.wait_for_api_key()
+        plugins.begin()
         if _WAKE_EVENT is not None:
             # The mic or headphones may have changed since this copy was loaded.
             sd._terminate()
@@ -810,6 +814,7 @@ def end():
     standby.mark_closed()
     graph.talk.save()
     logs.flush()
+    plugins.stop()
     camera = sys.modules.get("camera")
     if camera and camera.running():
         camera.stop()

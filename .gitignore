@@ -17,3 +17,7 @@ backup_*/
 rust/target/
 logs/
 *.tmp
+
+# Abilities he was given and what the agents build: belongs to this PC
+plugins/
+workshop/

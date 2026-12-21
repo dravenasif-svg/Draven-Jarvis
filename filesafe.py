@@ -1,5 +1,6 @@
 """Which files Jarvis may touch, and which steps the user has to say yes to. Used by both identities."""
 import os
+import re
 from pathlib import Path
 
 import appstate
@@ -35,6 +36,9 @@ def shortcuts() -> dict:
 def resolve(raw: str) -> Path:
     """'desktop', 'desktop/Orders', '~/x', 'C:/x' -> a real path. A bare name belongs on the desktop."""
     raw = str(raw or "desktop").strip().strip('"').replace("\\", "/")
+    drive = re.fullmatch(r"(?:drive |disk )?([a-z]):?/?|([a-z]) drive", raw, re.I)
+    if drive and (len(raw) > 1):  # "I:", "drive I"
+        return Path((drive[1] or drive[2]).upper() + ":/")
     p = Path(os.path.expandvars(raw)).expanduser()
     if not p.is_absolute() and not p.drive:
         first, _, rest = raw.partition("/")
@@ -54,6 +58,10 @@ def roots() -> list[Path]:
     return [Path(os.path.realpath(os.path.expandvars(os.path.expanduser(r)))) for r in appstate.get("file_roots") or []]
 
 
+def look_roots() -> list[Path]:
+    return [Path(os.path.realpath(r)) for r in appstate.get("look_roots") or []]
+
+
 def refusal(path: Path, write: bool) -> str:
     """Why Jarvis may not touch this, or ''. Links are followed first, so they cannot lead out."""
     p = Path(os.path.realpath(path))
@@ -69,6 +77,8 @@ def refusal(path: Path, write: bool) -> str:
         if any(_inside(p, Path(x)) for x in system) or p == Path(p.anchor):
             return f"{p} belongs to Windows, so I do not change it"
     if not appstate.get("file_full") and not any(_inside(p, r) for r in roots()):
+        if any(_inside(p, r) for r in look_roots()):
+            return f"I may look at {p} but not change it. The user can allow that in Settings, Files" if write else ""
         return f"{p} is outside the folders I may use. The user can add it in Settings, Files"
     return ""
 
@@ -121,4 +131,5 @@ def needs_yes(params: dict) -> str:
 def about() -> str:
     if appstate.get("file_full"):
         return "may use every folder Windows lets you use; asks before deleting, replacing and big changes"
-    return "may use " + ", ".join(str(r) for r in roots()) + "; asks before deleting, replacing and big changes"
+    return "may use " + ", ".join(str(r) for r in roots()) + (
+        "; may only look at " + ", ".join(str(r) for r in look_roots()) if look_roots() else "") + "; asks before deleting, replacing and big changes"

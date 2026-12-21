@@ -1194,7 +1194,7 @@ class MainWindow(QMainWindow):
             return l
 
         lay.addWidget(_badge("MARK XXXIX", C.PRI_DIM))
-        lay.addSpacing(198 + 4 * 40)  # as wide as the buttons on the right, so the title stays in the middle
+        lay.addSpacing(198 + 6 * 40)  # as wide as the buttons on the right, so the title stays in the middle
         lay.addStretch()
 
         mid = QVBoxLayout(); mid.setSpacing(1)
@@ -1211,7 +1211,7 @@ class MainWindow(QMainWindow):
         lay.addLayout(mid)
         lay.addStretch()
 
-        for word, what, tip in (("ORB", "orb_mode", "Small orb on the desktop  (F7)"), ("MIND", "graph", "Memory graph  (F8)"),
+        for word, what, tip in (("FILE", "files", "File Workspace  (F5)"), ("LAB", "workshop", "Workshop: agents and new features  (F12)"), ("ORB", "orb_mode", "Small orb on the desktop  (F7)"), ("MIND", "graph", "Memory graph  (F8)"),
                                 ("SET", "settings", "Settings  (F9)"), ("ID", "identity", "Jarvis / Vengeance  (F10)")):
             b = QPushButton(word)
             b.setFixedSize(38, 26)
@@ -1639,7 +1639,7 @@ class JarvisUI:
             win.camera_wanted.connect(self._toggle_camera)
             win.tool_wanted.connect(self._tool)
             QShortcut(QKeySequence("F6"), win).activated.connect(self._toggle_camera)
-            for key, what in (("F7", "orb_mode"), ("F8", "graph"), ("F9", "settings"), ("F10", "identity")):
+            for key, what in (("F7", "orb_mode"), ("F8", "graph"), ("F9", "settings"), ("F10", "identity"), ("F5", "files"), ("F12", "workshop")):
                 QShortcut(QKeySequence(key), win).activated.connect(lambda what=what: self._tool(what))
             for i, v in enumerate(self.SCREENS, 1):
                 QShortcut(QKeySequence(f"F{i}"), win).activated.connect(lambda v=v: self._show_screen(v))
@@ -1820,7 +1820,8 @@ class JarvisUI:
     def _tool(self, what):
         """A button at the top of a screen, or its key."""
         import registry
-        name = {"orb_mode": "orb_mode", "graph": "open_memory_graph", "settings": "open_settings", "identity": "switch_identity"}[what]
+        name = {"orb_mode": "orb_mode", "graph": "open_memory_graph", "settings": "open_settings", "identity": "switch_identity",
+                "files": "open_files", "workshop": "open_workshop"}[what]
         said = registry.run(name)
         if said.startswith("NOT done"):
             self.write_log("ERR: " + said)
@@ -1832,6 +1833,10 @@ class JarvisUI:
                 from ui_graph import GraphWindow as W
             elif what == "settings":
                 from ui_settings import SettingsWindow as W
+            elif what == "files":
+                from ui_files import FilesWindow as W
+            elif what == "workshop":
+                from ui_workshop import WorkshopWindow as W
             else:
                 from ui_settings import MissionCard as W
             self._extra[what] = W(self)
@@ -1848,6 +1853,8 @@ class JarvisUI:
                 self.window("mission").refresh()
             if "settings" in self._extra:
                 self._extra["settings"].refresh()
+            if "workshop" in self._extra:
+                self._extra["workshop"].refresh()
             if self._orb and self.mode == "orb":
                 self._orb.set_state(self._orb.state)
         self._switch.job.emit(job)
@@ -1872,6 +1879,8 @@ class JarvisUI:
         m.addAction(f"Switch to {other}", do("switch_identity"))
         m.addSeparator()
         m.addAction("Memory graph", do("open_memory_graph"))
+        m.addAction("Files", do("open_files"))
+        m.addAction("Workshop", do("open_workshop"))
         m.addAction("Missions", do("open_missions"))
         m.addAction("Settings", do("open_settings"))
         m.addSeparator()

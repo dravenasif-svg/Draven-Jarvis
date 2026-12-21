@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 #[no_mangle]
 pub extern "C" fn je_version() -> u32 {
@@ -234,5 +234,90 @@ pub unsafe extern "C" fn je_grep(root: *const c_char, what: *const c_char, ext: 
             give(w, format!("{}\t{}\t{}", p.to_string_lossy(), i + 1, l));
         }
     })));
+    r.map_or(-1, |l| answer(l, out, cap))
+}
+
+// --- what is on a drive ----------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct Sum { files: u64, bytes: u64, dirs: u64, denied: u64, kinds: std::collections::HashMap<String, (u64, u64)>, best: Vec<(u64, u64, String)> }
+
+/// Sizes of everything under `root`, and the first `n` files by size (sort 0) or date (sort 1) whose name contains `name`
+/// and, if given, ends with one of `exts` ("mp4;mkv"). `skip` leaves out folders of programs. Links are not followed.
+/// Lines: "files bytes folders denied", then "k ext count bytes", then "f size seconds path", split by tabs.
+/// # Safety
+/// As je_find; `stop` may be null or point to an i32 that turns non-zero to end the search early.
+#[no_mangle]
+pub unsafe extern "C" fn je_scan(root: *const c_char, name: *const c_char, exts: *const c_char, skip: i32, sort: i32, n: usize,
+        stop: *const std::sync::atomic::AtomicI32, out: *mut u8, cap: usize) -> isize {
+    let (root, name, exts) = (text(root), text(name).to_lowercase(), text(exts).to_lowercase());
+    let exts: Vec<&str> = exts.split(';').filter(|e| !e.is_empty()).collect();
+    let stop = stop.as_ref();
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let todo = Mutex::new((vec![PathBuf::from(root)], 0usize));
+        let more = Condvar::new();
+        let all = Mutex::new(Sum::default());
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(4));
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    let mut me = Sum::default();
+                    loop {
+                        let dir = {
+                            let mut t = todo.lock().unwrap();
+                            loop {
+                                if stop.map_or(false, |x| x.load(Ordering::Relaxed) != 0) { t.0.clear(); }
+                                if let Some(d) = t.0.pop() { t.1 += 1; break Some(d); }
+                                if t.1 == 0 { more.notify_all(); break None; }
+                                t = more.wait(t).unwrap();
+                            }
+                        };
+                        let Some(dir) = dir else { break };
+                        let mut dirs = vec![];
+                        match fs::read_dir(&dir) {
+                            Err(_) => me.denied += 1,
+                            Ok(items) => for it in items.flatten() {
+                                let Ok(kind) = it.file_type() else { continue };
+                                if kind.is_symlink() { continue; }
+                                let low = it.file_name().to_string_lossy().to_lowercase();
+                                if kind.is_dir() {
+                                    if skip == 0 || !SKIP.contains(&low.as_str()) { me.dirs += 1; dirs.push(it.path()); }
+                                    continue;
+                                }
+                                let Ok(m) = it.metadata() else { continue };
+                                let ext = low.rsplit_once('.').map_or("", |x| x.1);
+                                me.files += 1;
+                                me.bytes += m.len();
+                                let k = me.kinds.entry(if ext.len() > 10 { String::new() } else { ext.to_string() }).or_default();
+                                k.0 += 1;
+                                k.1 += m.len();
+                                if !low.contains(&name) || !(exts.is_empty() || exts.contains(&ext)) { continue; }
+                                let at = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+                                me.best.push((if sort == 1 { at } else { m.len() }, if sort == 1 { m.len() } else { at }, it.path().to_string_lossy().into_owned()));
+                                if me.best.len() >= n * 4 + 64 { me.best.sort_unstable_by(|a, b| b.cmp(a)); me.best.truncate(n); }
+                            }
+                        }
+                        let mut t = todo.lock().unwrap();
+                        t.0.extend(dirs);
+                        t.1 -= 1;
+                        more.notify_all();
+                    }
+                    let mut a = all.lock().unwrap();
+                    a.files += me.files; a.bytes += me.bytes; a.dirs += me.dirs; a.denied += me.denied;
+                    for (k, v) in me.kinds { let e = a.kinds.entry(k).or_default(); e.0 += v.0; e.1 += v.1; }
+                    a.best.extend(me.best);
+                });
+            }
+        });
+        let mut a = all.into_inner().unwrap();
+        a.best.sort_unstable_by(|x, y| y.cmp(x));
+        a.best.truncate(n);
+        let mut kinds: Vec<_> = a.kinds.into_iter().collect();
+        kinds.sort_by(|x, y| y.1.1.cmp(&x.1.1).then(x.0.cmp(&y.0)));
+        let mut lines = vec![format!("{}\t{}\t{}\t{}", a.files, a.bytes, a.dirs, a.denied)];
+        lines.extend(kinds.into_iter().take(60).map(|(k, v)| format!("k\t{}\t{}\t{}", k, v.0, v.1)));
+        lines.extend(a.best.into_iter().map(|(x, y, p)| { let (size, at) = if sort == 1 { (y, x) } else { (x, y) }; format!("f\t{size}\t{at}\t{p}") }));
+        lines
+    }));
     r.map_or(-1, |l| answer(l, out, cap))
 }

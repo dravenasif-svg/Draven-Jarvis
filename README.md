@@ -23,6 +23,13 @@ Based on **[MARK XXXIX-OR by FatihMakes](https://github.com/FatihMakes/Mark-XXXI
 - **He knows himself**: "Switch to Vengeance", "Open settings", "Show the logs", "How much RAM are you using?", "Run a full diagnosis", "Enter standby"
 - **Better wake phrase**: hears both microphones, two claps help a half-heard phrase, sensitivity and calibration in the settings
 - **Lighter**: see the numbers below
+- **File Workspace** (F5): look through drives and folders without Windows Explorer: sizes, biggest files, search, preview of text and pictures.
+  "Inspect drive I", "Find my videos", "Show the largest files". Looking never changes anything; every change shows its target and asks
+- **AI agents** (F12, the Workshop): "Build me a music player called ONYX." He makes a plan, and after your yes several agents write, test and repair it.
+  You can keep talking to him. Finished programs are put in `JarvisProjects` on the desktop
+- **New abilities**: "Learn how to convert units." The ability is built and tested in a copy, and added only after your yes. Take it out or put it back at any time
+- **Scan for new features**: looks at public GitHub projects for assistants and lists what he cannot do yet, with source, license and effort. Choose one to build it
+- **Three AI services** (Settings, Brain): primary, secondary and fallback. Only free models are used unless you allow others
 
 ## Install (Windows 10 or 11)
 
@@ -60,6 +67,10 @@ Without that file the same functions run in Python. To build it yourself, instal
 - **Your keys** are kept in `config/api_keys.json` on your PC. Never share that file. Git ignores it.
 - **Privacy:** your voice, and pictures of the screen or webcam when you ask about them, go to Google Gemini. Some other requests go to OpenRouter.
 - **He controls your PC.** He asks before sending messages, deleting, replacing files, or shutting down, but keep an eye on him.
+- **Added abilities** run in a separate process that cannot write to your files unless you agree to that. It can still read files and use the
+  internet, so read what an ability wants before you say yes. They never change his own program files.
+- **What AI agents build is not always right.** He says whether the tests passed. Free models are often busy, so a build can take several minutes.
+- **Your goals and the code** the agents work on go to the AI services you set up. Their keys are stored encrypted for your Windows account.
 - **Intro songs are not included**, because of copyright. Add your own as `sounds/intro.wav`, and `sounds/intro_v3.wav` for version 3 (16-bit WAV).
 - A microphone is needed. A webcam is only needed for seeing and finger control.
 

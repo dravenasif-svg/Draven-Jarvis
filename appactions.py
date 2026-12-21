@@ -75,10 +75,22 @@ def _graph(value):
     return "The memory graph is open."
 
 
-@action("open_settings", "value: display, voice, startup, files, workflows, missions or system")
+@action("open_settings", "value: display, voice, startup, files, brain, workflows, missions or system")
 def _settings(value):
     registry.ui.open_window("settings", value)
     return "Settings are open."
+
+
+@action("open_files", "the file workspace: drives, folders, search; to look at a certain place use file_workspace")
+def _files(_):
+    registry.ui.open_window("files")
+    return "The file workspace is open."
+
+
+@action("open_workshop", "agents at work, new features from GitHub, added abilities; value: features, agents or abilities")
+def _workshop(value):
+    registry.ui.open_window("workshop", value)
+    return "The workshop is open."
 
 
 @action("open_missions", "shows the checklist of the mission and the history")
@@ -214,6 +226,8 @@ def close():
             sys.modules["camera"].stop()
         from memory import graph
         graph.talk.save()
+        import plugins
+        plugins.stop()
         logs.add("closed")
         logs.flush()
     finally:

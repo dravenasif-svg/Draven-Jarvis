@@ -14,7 +14,7 @@ import registry
 import theme
 from ui_kit import Window, button, label, row
 
-PAGES = ("Display", "Voice", "Startup", "Files", "Workflows", "Missions", "System")
+PAGES = ("Display", "Voice", "Startup", "Files", "Brain", "Workflows", "Missions", "System")
 MARKS = {"todo": "\u25cb", "doing": "\u25b6", "done": "\u2713", "failed": "\u2715", "skipped": "\u2013"}
 
 
@@ -239,6 +239,25 @@ class SettingsWindow(Window):
                 appstate.put(file_roots=left)
                 self.show_page(self.now())
         self.add(roots, row(button("Add a folder", add), button("Remove", drop)))
+        self.head("Drives")
+        import filework
+        ds = filework.drives()
+        if not any(d["letter"] == "I" for d in ds):
+            self.add(label("I:   not connected. It is allowed already and appears when it is plugged in.", "dim"))
+
+        def drive(path, how):
+            keep = lambda key: [r for r in appstate.get(key) if str(r).replace("\\", "/").upper() != path.upper()]
+            appstate.put(file_roots=keep("file_roots") + ([path] if how == "change" else []), look_roots=keep("look_roots") + ([path] if how == "look" else []))
+            self.say(f"{path} is now {dict(shut='closed', look='only for looking', change='open for looking and, after a yes, changing')[how]}.")
+        for d in ds:
+            p = d["path"]
+            has = lambda rs: any(str(r).replace("\\", "/").upper() == p.upper() for r in rs)
+            now = "change" if has(filesafe.roots()) else "look" if has(filesafe.look_roots()) else "shut"
+            line = self.choice((("shut", "Closed"), ("look", "Look only"), ("change", "Look and change")), now, lambda v, p=p: drive(p, v))
+            name = label(f"{d['letter']}:  {d['label']}", wrap=False)
+            name.setMinimumWidth(190)
+            line.insertWidget(0, name)
+            self.add(line)
         c = QCheckBox("Allow every folder that Windows lets me use")
         c.setChecked(bool(appstate.get("file_full")))
 
@@ -253,6 +272,60 @@ class SettingsWindow(Window):
         c.toggled.connect(full)
         self.add(c, label("He always asks before he deletes, replaces or changes many files. Deleted and replaced files go to the Recycle Bin. "
                           "He never gets around the permissions of Windows.", "dim"))
+
+    def _brain(self):
+        import providers
+        self.add(label("Up to three AI services think, research and write code. The first that answers is used. His voice always stays with Gemini Live. "
+                       "Keys are stored encrypted for your Windows account. Without a key here he uses the two keys from the first setup.", "dim"))
+        for i, p in enumerate(providers.load()):
+            self.head(providers.ROLES[i])
+            kind, name, url, key, model = QComboBox(), QLineEdit(p["name"]), QLineEdit(p["url"]), QLineEdit(), QLineEdit(p["models"].get("code", ""))
+            for k, t in (("openrouter", "OpenRouter"), ("gemini", "Gemini"), ("other", "Other (OpenAI style)")):
+                kind.addItem(t, k)
+            kind.setCurrentIndex(kind.findData(p["kind"]))
+            name.setPlaceholderText("Name")
+            name.setMinimumWidth(140)
+            url.setPlaceholderText("Address, like https://api.example.com/v1")
+            key.setPlaceholderText("Key: " + ("saved" if p["key"] else "from the first setup" if p["kind"] != "other" else "none") + ". Type a new one to change it")
+            key.setEchoMode(QLineEdit.EchoMode.Password)
+            model.setPlaceholderText("Model for writing code; empty: he chooses a free one")
+            on, paid, says = QCheckBox("Use it"), QCheckBox("Models that cost money are allowed"), label("", "dim")
+            on.setChecked(p["on"])
+            paid.setChecked(p["paid"])
+            url.setVisible(p["kind"] == "other")
+            kind.currentIndexChanged.connect(lambda _, url=url, kind=kind: url.setVisible(kind.currentData() == "other"))
+
+            def ask_paid(yes, paid=paid):
+                if yes and not self.ask("Allow models that cost money?", "The service can then charge your account there for every use. Allow it?"):
+                    paid.setChecked(False)
+            paid.toggled.connect(ask_paid)
+
+            def keep(i=i, kind=kind, name=name, url=url, key=key, model=model, on=on, paid=paid, p=p, says=says):
+                k = kind.currentData()
+                models = {**p["models"], "code": model.text().strip()}
+                new = dict(kind=k, name=name.text().strip() or kind.currentText().split(" (")[0], url=url.text().strip() if k == "other" else "", on=on.isChecked(),
+                           paid=paid.isChecked(), models={a: b for a, b in models.items() if b})
+                if key.text().strip():
+                    new["key"] = key.text()
+                elif k != p["kind"]:
+                    new["key"] = ""
+                try:
+                    providers.save(i, **new)
+                except ValueError as e:
+                    return self.say(f"NOT done: {e}.")
+                key.clear()
+                look(i, says)
+
+            def look(i=i, says=says):
+                def show(text):
+                    try:
+                        says.setText(text)
+                    except RuntimeError:  # another page is open
+                        pass
+                self.background(lambda: (lambda r: {True: "Works: ", None: "", False: "PROBLEM: "}[r[0]] + r[1])(providers.check(providers.load()[i])), show)
+            buttons = [button("Save", keep), button("Check", look)] + (
+                [button("Move up", lambda i=i: (providers.swap(i, i - 1), self.show_page(self.now())))] if i else [])
+            self.add(row(kind, name, on, paid), url, key, model, row(*buttons), says)
 
     def _workflows(self):
         import workflows

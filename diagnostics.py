@@ -199,6 +199,30 @@ def _files():
     return True, filesafe.about()
 
 
+@status("drives")
+def _drives():
+    import filework
+    ds = filework.drives()
+    return True, ", ".join(f"{d['letter']}: " + (f"{filework.size(d['free'])} free" + ("" if d["open"] else ", only the folders allowed in Settings") if d["ready"] else "empty")
+                           for d in ds) + ("" if any(d["letter"] == "I" for d in ds) else "; drive I is not connected")
+
+
+@status("ai services")
+def _brain():
+    import providers
+    return providers.status()
+
+
+@status("workshop")
+def _workshop():
+    import agents
+    import features
+    import plugins
+    b = agents.current()
+    return True, (f"building {b['title']} ({b['state']})" if b else "nothing is being built") + f"; {len(plugins.load())} added abilities; " + (
+        "scanning GitHub" if features.now["on"] else f"{sum(f['state'] == 'discovered' for f in features.rows())} found features not built")
+
+
 @status("errors")
 def _errors():
     import logs
@@ -212,6 +236,7 @@ FIXES = {  # problem -> (what to suggest, action that repairs it)
     "microphone": ("check the mute button and the cable, or restart my audio", "restart_audio"),
     "voice connection": ("I reconnect by myself; check the internet if it lasts", "restart_audio"),
     "api": ("check the internet and the keys in Settings", ""),
+    "ai services": ("look at Settings, Brain; free services are often full for a while", ""),
     "camera": ("open the camera cover and close other programs that use it", ""),
 }
 

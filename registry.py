@@ -83,4 +83,17 @@ def knowledge() -> str:
             f"- app_control controls YOU, this program, never the PC: {acts}.\n"
             f"- Asked what you can do, or about your state, camera, microphone, memory use, logs, errors or settings: use "
             f"app_control and answer from its result. Say something worked only if the result says so; a result that "
-            f"starts with NOT done or PROBLEM means it did not.\n")
+            f"starts with NOT done or PROBLEM means it did not.\n" + _brain() + _added())
+
+
+def _brain() -> str:
+    import providers
+    names = [p["name"] for p in providers.load() if providers.ready(p)]
+    return (f"- Your voice runs on Gemini Live. Agents, research and planning use: {', '.join(names) or 'nothing yet'} (Settings, Brain).\n"
+            f"- Something the workshop only found, planned or is building is NOT an ability of yours yet.\n")
+
+
+def _added() -> str:
+    import plugins
+    text = plugins.knowledge()
+    return text and "- ABILITIES THAT WERE ADDED TO YOU:\n" + text

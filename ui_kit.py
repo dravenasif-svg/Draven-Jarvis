@@ -47,6 +47,7 @@ def sheet() -> str:
     QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid {t('#1fa3b4')}; background: {t('#020b11')}; }}
     QCheckBox::indicator:checked {{ background: {me['main']}; }} QCheckBox {{ background: transparent; spacing: 9px; }}
     QScrollBar:vertical {{ width: 9px; background: transparent; }} QScrollBar::handle:vertical {{ background: {t('#155263')}; min-height: 30px; }}
+    QScrollBar:horizontal {{ height: 9px; background: transparent; }} QScrollBar::handle:horizontal {{ background: {t('#155263')}; min-width: 30px; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }} QScrollArea {{ border: none; }}
     """
 

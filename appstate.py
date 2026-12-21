@@ -24,7 +24,8 @@ DEFAULTS = {
     "wake_floor": 0.0,           # room noise from the calibration
     "keep_conversations": True,  # shown in the memory graph, stored only on this PC
     "startup_orb": False,        # the hidden copy shows itself as a sleeping orb
-    "file_roots": ["~"],         # folders Jarvis may use
+    "file_roots": ["~", "I:/"],  # folders Jarvis may use
+    "look_roots": [],            # folders and drives he may look at but not change
     "file_full": False,          # True: everything Windows lets the user touch
 }
 _lock = threading.RLock()

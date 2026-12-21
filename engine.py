@@ -3,11 +3,12 @@ import collections
 import ctypes as C
 import os
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DLL = ROOT / "bin" / "jarvis_engine.dll"
-VERSION = 3
+VERSION = 4
 rust = None
 _why = "not built (run rust/build.bat); the Python version is used"
 
@@ -34,6 +35,8 @@ def _load():
         for f in (d.je_find, d.je_grep):
             f.restype = C.c_ssize_t
             f.argtypes = [C.c_char_p] * 3 + [C.c_size_t, C.c_void_p, C.c_size_t]
+        d.je_scan.restype = C.c_ssize_t
+        d.je_scan.argtypes = [C.c_char_p] * 3 + [C.c_int, C.c_int, C.c_size_t, C.c_void_p, C.c_void_p, C.c_size_t]
         rust, _why = d, "running"
     except (OSError, AttributeError) as e:
         _why = f"could not be loaded ({e}); the Python version is used"
@@ -176,6 +179,63 @@ def py_grep(root, what, ext, n):
             except OSError:
                 pass
     return out
+
+
+class Stop(C.c_int):
+    """stop.value = 1 ends a scan early, from any thread."""
+
+
+def py_scan(root, name, exts, skip, by_date, n, stop):
+    s = dict(files=0, bytes=0, dirs=0, denied=0, kinds={}, top=[])
+    todo, name, want = [root], name.lower(), {e for e in exts.lower().split(";") if e}
+    while todo and not stop.value:
+        try:
+            with os.scandir(todo.pop()) as items:
+                for it in items:
+                    if it.is_symlink() or it.is_junction():
+                        continue
+                    low = it.name.lower()
+                    if it.is_dir():
+                        if not skip or low not in SKIP:
+                            s["dirs"] += 1
+                            todo.append(it.path)
+                        continue
+                    try:
+                        st = it.stat()
+                    except OSError:
+                        continue
+                    ext = low.rpartition(".")[2] if "." in low else ""
+                    k = s["kinds"].setdefault(ext if len(ext) <= 10 else "", [0, 0])
+                    k[0], k[1] = k[0] + 1, k[1] + st.st_size
+                    s["files"] += 1
+                    s["bytes"] += st.st_size
+                    if name in low and (not want or ext in want):
+                        s["top"].append((st.st_size, int(st.st_mtime), it.path))
+        except OSError:
+            s["denied"] += 1
+        time.sleep(0)  # let the sound go first
+        if len(s["top"]) > n * 4 + 64:
+            s["top"] = sorted(s["top"], key=lambda f: (f[by_date], f[not by_date], f[2]), reverse=True)[:n]
+    s["top"] = sorted(s["top"], key=lambda f: (f[by_date], f[not by_date], f[2]), reverse=True)[:n]
+    s["kinds"] = dict(sorted(s["kinds"].items(), key=lambda k: (-k[1][1], k[0]))[:60])
+    return s
+
+
+def scan(root: str, name: str = "", exts: str = "", skip=False, by_date=False, n: int = 60, stop: Stop | None = None) -> dict:
+    """Totals of a folder and its first n files by size or date: dict(files, bytes, dirs, denied, kinds, top)."""
+    stop = stop or Stop()
+    if not rust or "\0" in root + name + exts:
+        return py_scan(root, name, exts, skip, by_date, n, stop)
+    cap = 4096 + n * 900
+    out = C.create_string_buffer(cap)
+    got = rust.je_scan(root.encode(), name.encode(), exts.encode(), skip, by_date, n, C.addressof(stop), out, cap)
+    if got < 0:
+        return py_scan(root, name, exts, skip, by_date, n, stop)
+    rows = [r.split("\t") for r in out.raw[:got].decode("utf-8", "replace").split("\n") if r]
+    s = dict(zip(("files", "bytes", "dirs", "denied"), map(int, rows[0])))
+    s["kinds"] = {r[1]: [int(r[2]), int(r[3])] for r in rows if r[0] == "k"}
+    s["top"] = [(int(r[1]), int(r[2]), r[3]) for r in rows if r[0] == "f"]
+    return s
 
 
 def find(root: str, name: str, ext: str = "", n: int = 20) -> list[str]:

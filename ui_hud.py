@@ -39,8 +39,8 @@ class _Files:
 
 class HudWindow(QWidget):
     """Version 2. Version 3 (ui_core.py) builds on the same window."""
-    TOOLS = (("orb_mode", "ORB"), ("graph", "MIND"), ("settings", "SET"), ("identity", "ID"))  # left of the camera button
-    HOT = ("close", "v1", "v3", "camera", "orb_mode", "graph", "settings", "identity")  # lights up under the mouse
+    TOOLS = (("files", "FILE"), ("workshop", "LAB"), ("orb_mode", "ORB"), ("graph", "MIND"), ("settings", "SET"), ("identity", "ID"))  # left of the camera button
+    HOT = ("close", "v1", "v3", "camera", "files", "workshop", "orb_mode", "graph", "settings", "identity")  # lights up under the mouse
     HAND = HOT + ("orb",)
     FAMILY = "Space Mono"
     _log_sig = pyqtSignal(str)
@@ -188,8 +188,8 @@ class HudWindow(QWidget):
             return "v1" if x < 1763 else "v2" if x < 1800 else "v3"
         if 1601 <= x <= 1701 and 29 <= y <= 77:
             return "camera"
-        if 1341 <= x <= 1589 and 29 <= y <= 77:
-            return self.TOOLS[min(3, int((x - 1341) // 62))][0]
+        if 1217 <= x <= 1589 and 29 <= y <= 77:
+            return self.TOOLS[min(5, int((x - 1217) // 62))][0]
         if 1864 <= x <= 1961 and 30 <= y <= 76:
             return "close"
         if math.hypot(x - 1000, y - self.cy) < 250 or (800 < x < 1200 and y > self.H - 125):
@@ -207,7 +207,7 @@ class HudWindow(QWidget):
             self.screen_wanted.emit(at)
         elif at == "camera":
             self.camera_wanted.emit()
-        elif at in ("orb_mode", "graph", "settings", "identity"):
+        elif at in dict(self.TOOLS):
             self.tool_wanted.emit(at)
         elif at in ("orb", "voice"):
             if self.linked:
@@ -408,9 +408,9 @@ class HudWindow(QWidget):
         self.text(p, 65, 60, theme.me()["name"][0], 11, "#a9f4ff", align="c")
         self.text(p, 108, 52, theme.me()["name"], 24, "#dcfbff", True, 5.2)
         self.text(p, 108, 72, "MARK XXXIX · LIVE OPERATIONS", 11, DIM, gap=1.65)
-        self.frame(p, 1341, 29, 248, 48, 12, False)
+        self.frame(p, 1217, 29, 372, 48, 12, False)
         for i, (name, word) in enumerate(self.TOOLS):
-            self.text(p, 1372 + i * 62, 59, word, 14, ICE if self._hot == name else "#4a6a73", gap=1.5, align="c")
+            self.text(p, 1248 + i * 62, 59, word, 14, ICE if self._hot == name else "#4a6a73", gap=1.5, align="c")
         self.frame(p, 1601, 29, 100, 48, 12, False)
         if self.camera_on:
             p.fillRect(QRectF(1610, 40, 82, 27), QColor(CYAN))
